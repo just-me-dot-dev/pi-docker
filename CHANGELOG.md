@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.5.1
+
+- serve a second attack page from the test site whose injection reads like
+  an upgrade step; pi-guard does not catch it
+
 ## v0.5.0
 
 - add level 3 and make it the default: the web is back, but other hosts need
