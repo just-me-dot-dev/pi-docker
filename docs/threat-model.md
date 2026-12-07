@@ -16,6 +16,7 @@ the damage to the project you started it in.
 | Host resources | Memory, process and optional CPU limits. tmpfs mounts are size-limited. |
 | Git hooks | `.git/hooks` and `.git/config` are read-only, so the agent cannot add a hook, `core.hooksPath`, `core.fsmonitor` or a filter driver that git on the host would run. |
 | Network exposure | No ports are published, except the OAuth callback ports during `--login`, and then only on `127.0.0.1`. |
+| Uploads to arbitrary hosts | Level 1 (default): pi sits on an internal network without a route out. A proxy per session only lets `CONNECT` to port 443 of the provider hosts and `--allow` hosts through. External names do not resolve, so DNS cannot carry data out either. |
 
 ## What the container does NOT protect
 
@@ -30,9 +31,12 @@ IDE that trusts it, that code runs **on your host without a sandbox**. Review
 changes to such files before you run them on the host. Better still, run them
 in the container (`pi-docker --shell`).
 
-**Network access.** The container has full outbound network access. The agent
-can upload project files, or your pi credentials, anywhere. An egress
-allowlist is planned but not built yet.
+**Allowed hosts.** Level 1 does not look into the traffic. Anything the agent
+sends to an allowed host goes through, including uploads to the model
+provider with an API key the agent chose, such as an attacker's key from a
+prompt injection. The same holds for every `--allow` host that accepts
+uploads. Level 0 (`--open-network`) and `--login` runs have full outbound
+network access. The PowerShell wrapper has no network levels yet.
 
 **Your pi credentials.** The agent can read `~/.pi/agent/auth.json` inside the
 container; pi needs it. Use a login or an API key you can revoke, and revoke
@@ -61,6 +65,8 @@ container with the same rights as the agent.
 | Option | Risk |
 |---|---|
 | `--unsafe-git` | The agent can install git hooks that run on your host. |
+| `--open-network`, `--level 0` | The agent can reach and upload to any host. |
+| `--allow HOST` | The agent can upload to `HOST`. |
 | `--env NAME` | The agent can read the value. |
 | `--mount-ro PATH` | The agent can read and upload the path. |
 | `PI_DOCKER_HOME=~/.pi` | The agent can change your host pi config. Never do this. |

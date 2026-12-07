@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.3.0
+
+- lock the network by default: pi reaches only its model provider, through
+  a tinyproxy allowlist per session on an internal network (level 1)
+- choose providers with `PI_DOCKER_PROVIDERS` from `proxy/providers.txt`
+- allow more hosts with `--allow HOST` or `PI_DOCKER_ALLOW`
+- keep the open network of v0.2 with `--open-network` or `--level 0`
+- run `--login` with an open network, so the browser callback arrives
+- build the proxy image with `--build`, test the levels in the smoke test
+
 ## v0.2.2
 
 - link the blog post about pi-docker from the README

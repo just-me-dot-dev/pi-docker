@@ -34,6 +34,7 @@ pi-docker            # exactly like pi, but contained
 - [Installation](#installation)
 - [Usage](#usage)
 - [Configuration](#configuration)
+- [Network](#network)
 - [Authentication](#authentication)
 - [Customization](#customization)
 - [Privacy](#privacy)
@@ -55,6 +56,9 @@ pi-docker            # exactly like pi, but contained
 - **Persistent login.** Log in once; every later container reuses the login.
 - **Host pi stays clean.** Your host `~/.pi` is never mounted, so the agent
   cannot plant extensions or instructions that an unsandboxed pi would load.
+- **Locked network.** pi reaches your model provider and nothing else. All
+  traffic goes through a small proxy with an allowlist; the container itself
+  has no route to the internet.
 - **Git hook protection.** `.git/hooks` and `.git/config` are read-only, so
   the agent cannot make git on your host run code.
 - **Resource limits.** Memory, process and optional CPU limits.
@@ -73,6 +77,7 @@ pi-docker            # exactly like pi, but contained
 | `/home/pi`, `/tmp` | tmpfs, discarded after the run | read-write |
 | Everything else | the image | **read-only** |
 | Your home, `~/.ssh`, `~/.pi`, Docker socket, host variables | — | **not available** |
+| The internet | through the session proxy | **model provider only** |
 
 ## Quick start
 
@@ -173,8 +178,11 @@ pi-docker --shell                          # bash in the container, for debuggin
 
 | Option | Description |
 |---|---|
-| `--build [args]` | Build the image. Extra arguments go to `docker build`. |
-| `--login` | Publish the OAuth callback ports for this run. See [Authentication](#authentication). |
+| `--build [args]` | Build the images. Extra arguments go to `docker build`. |
+| `--level N` | Network level, see [Network](#network). `1` (default) allows only the model provider, `0` is the open network. |
+| `--open-network` | Same as `--level 0`. |
+| `--allow HOST` | Also let `HOST` through the proxy. Repeatable. |
+| `--login` | Publish the OAuth callback ports for this run. This run uses an open network. See [Authentication](#authentication). |
 | `--shell` | Start `bash` in the container instead of pi. |
 | `--mount-ro PATH` | Also mount `PATH` read-only, at the same path. Repeatable. |
 | `--env NAME` | Pass the host variable `NAME` into the container. Repeatable. Skipped with a warning when it is not set. |
@@ -192,6 +200,10 @@ The wrapper reads these environment variables:
 | Variable | Default | Description |
 |---|---|---|
 | `PI_DOCKER_IMAGE` | `pi-docker:latest` | Image to run and to tag when building. |
+| `PI_DOCKER_PROXY_IMAGE` | `pi-docker-proxy:latest` | Image of the level 1 proxy. |
+| `PI_DOCKER_LEVEL` | `1` | Network level, see [Network](#network). |
+| `PI_DOCKER_PROVIDERS` | `anthropic` | Model providers to allow, separated by spaces. Names from [`proxy/providers.txt`](proxy/providers.txt). |
+| `PI_DOCKER_ALLOW` | none | More hosts to allow, separated by spaces. |
 | `PI_DOCKER_HOME` | `~/.pi-docker` | Host directory mounted as `~/.pi` in the container. |
 | `PI_DOCKER_ENGINE` | auto | `docker` or `podman`. Docker is preferred when both exist. |
 | `PI_DOCKER_USER` | auto | Value for `--user`. See [Platform support](#platform-support). |
@@ -203,6 +215,54 @@ Only a few host variables reach the container by default: `TERM`,
 `COLORTERM`, `TERM_PROGRAM` and `TERM_PROGRAM_VERSION` for the terminal UI,
 and your git `user.name` and `user.email` so commits are attributed to you.
 Everything else needs `--env`.
+
+## Network
+
+An agent that can read your project and reach the internet can send your
+project anywhere. A prompt injection only has to ask. So by default, pi
+reaches its model provider and nothing else:
+
+```text
+pi container ──(internal network, no route out)──▶ proxy ──▶ api.anthropic.com
+                                                      └──▶ everything else: 403
+```
+
+Every session gets its own internal network and its own proxy container. The
+proxy is a small [tinyproxy](https://tinyproxy.github.io/) that only accepts
+`CONNECT` to port 443 of allowed hosts. It never decrypts your traffic. The
+container has no other way out: a direct connection fails, and external host
+names do not even resolve. Both are removed when pi exits.
+
+| Level | What pi can reach |
+|---|---|
+| `1` (default) | The hosts of the providers in `PI_DOCKER_PROVIDERS`, plus `--allow` hosts. |
+| `0` | Everything, as in v0.2. Use `--open-network`. |
+
+Pick your providers by name; the hosts of each are listed in
+[`proxy/providers.txt`](proxy/providers.txt):
+
+```sh
+PI_DOCKER_PROVIDERS="anthropic openrouter" pi-docker
+```
+
+Allow more hosts for a single run, for example a package registry or a
+self-hosted model:
+
+```sh
+pi-docker --allow registry.npmjs.org --allow llm.example.internal
+```
+
+Without them, `npm install`, `pip install`, web fetches and pi package updates
+fail inside the container. That is the point: nothing leaves unless you allow
+it.
+
+> [!IMPORTANT]
+> An allowed host is still a way out. Everything pi sends to your provider,
+> it sends with credentials it can choose. A prompt injection could, for
+> example, upload project files to the attacker's account at the same
+> provider, with the attacker's API key
+> ([Claude Pirate](https://embracethered.com/blog/posts/2025/claude-abusing-network-access-and-anthropic-api-for-data-exfiltration/)).
+> Level 1 stops uploads to anywhere else, not to the provider itself.
 
 ## Authentication
 
@@ -342,15 +402,16 @@ started it in. It does **not** make the agent trustworthy. In particular:
 - Files your tools later run on the host, such as `Makefile`, `package.json`
   scripts, `.envrc` or IDE tasks, are editable. Review changes before running
   them outside the container.
-- Network access is unrestricted. The agent can upload project files and
-  your pi credentials.
+- The agent can still send data to the allowed hosts, including your model
+  provider, with credentials of its choice. See [Network](#network).
 
 Read the full [threat model](docs/threat-model.md) before relying on
 `pi-docker`. The [blog post](https://just-me.dev/blog/pi-docker.html) walks
 through the controls and the reasoning behind them.
 
 As extra safeguards, the wrapper refuses to start in `/` or in your home
-directory, and never publishes ports except during `--login`.
+directory, and never publishes ports except during `--login`. A `--login`
+run uses the open network, so only log in there, do not work.
 
 ## Platform support
 
@@ -360,7 +421,7 @@ directory, and never publishes ports except during `--login`.
 | Linux (Docker Engine) | `bin/pi-docker` | Runs as your UID and GID, so new files belong to you. |
 | Linux (Podman) | `bin/pi-docker` | Used when Docker is missing; runs with `--userns=keep-id`. |
 | Linux (rootless Docker) | `bin/pi-docker` | Set `PI_DOCKER_USER=0:0`. This maps to your own user, but pi has root rights inside the container. Podman is the better choice. |
-| Windows (Docker Desktop) | `bin/pi-docker.ps1` | `C:\code\app` appears as `/c/code/app`. Network shares cannot be mounted. |
+| Windows (Docker Desktop) | `bin/pi-docker.ps1` | `C:\code\app` appears as `/c/code/app`. Network shares cannot be mounted. No network levels yet: the network is open. Use WSL or Git Bash for level 1. |
 | Windows (WSL) | `bin/pi-docker` | Behaves like Linux. |
 | Windows (Git Bash) | `bin/pi-docker` | Works; use Windows Terminal rather than mintty for the terminal UI. |
 
@@ -401,6 +462,14 @@ always paste the final redirect URL from the browser into pi instead.
 </details>
 
 <details>
+<summary><code>CONNECT tunnel failed, response 403</code> or a fetch error</summary>
+
+The proxy blocked a host that is not allowed. Allow it for the run with
+`--allow HOST`, add its provider to `PI_DOCKER_PROVIDERS`, or, if you trust
+the task, use `--open-network`.
+</details>
+
+<details>
 <summary>Builds or installs inside the container get killed</summary>
 
 The container has a 4 GB memory limit, which includes files in `/tmp` and
@@ -420,6 +489,8 @@ Allow local scripts for your user:
 Dockerfile              hardened image
 bin/pi-docker           wrapper for macOS, Linux, WSL and Git Bash
 bin/pi-docker.ps1       wrapper for Windows PowerShell
+proxy/providers.txt     model providers and their hosts
+proxy/tinyproxy/        level 1 egress proxy image
 tests/smoke.sh          checks the hardening against a built image
 docs/threat-model.md    what is and is not protected
 ```
@@ -431,7 +502,7 @@ bin/pi-docker --build && tests/smoke.sh
 ```
 
 CI lints the scripts (shellcheck, hadolint, PSScriptAnalyzer), builds the
-image natively on amd64 and arm64, runs the smoke test and scans the image
+images natively on amd64 and arm64, runs the smoke test and scans the image
 with Trivy. Changes are listed in the [changelog](CHANGELOG.md).
 
 ## License

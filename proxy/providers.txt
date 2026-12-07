@@ -1,0 +1,22 @@
+# Model providers that pi-docker can allow through its egress proxy.
+#
+# One provider per line: a name, then the hosts pi needs for it. Hosts marked
+# "auth:" serve logins and token refreshes; the level 2 proxy does not scan
+# their request bodies, because those carry your own tokens on purpose.
+#
+# Pick providers with PI_DOCKER_PROVIDERS="anthropic openai" (default:
+# anthropic). Hosts that are not listed here can be added with --allow HOST.
+
+anthropic   api.anthropic.com auth:platform.claude.com
+openai      api.openai.com auth:auth.openai.com chatgpt.com
+openrouter  openrouter.ai
+google      generativelanguage.googleapis.com
+mistral     api.mistral.ai
+groq        api.groq.com
+xai         api.x.ai auth:auth.x.ai
+deepseek    api.deepseek.com
+together    api.together.ai
+fireworks   api.fireworks.ai
+cerebras    api.cerebras.ai
+huggingface router.huggingface.co
+copilot     api.individual.githubcopilot.com api.github.com auth:github.com
