@@ -1,9 +1,10 @@
 # syntax=docker/dockerfile:1
 
-# Level 2 egress proxy for pi-docker: mitmproxy with the pi-gate addon. It
-# decrypts the agent's traffic with a CA that exists only for one session,
-# pins provider hosts to your own credentials and masks secrets and personal
-# data. The wrapper starts it, one per session.
+# Level 2 and 3 egress proxy for pi-docker: mitmproxy with the pi-gate addon.
+# It decrypts the agent's traffic with a CA that exists only for one session,
+# pins provider hosts to your own credentials, masks secrets and personal
+# data, asks you about web hosts and scans web content for prompt injections.
+# The wrapper starts it, one per session. The same image runs the approver.
 
 # uv binaries, pinned by digest
 FROM ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f AS uv
@@ -26,6 +27,14 @@ COPY entry.py ./
 RUN uv sync --frozen --no-dev \
 	&& rm /usr/local/bin/uv \
 	&& find / -xdev -perm /6000 -type f -exec chmod a-s {} +
+
+# pi-guard's classifier: ProtectAI DeBERTa v3 prompt injection v2 (Apache
+# 2.0), ONNX export, pinned by revision and checksum
+ADD --checksum=sha256:f0ea7f239f765aedbde7c9e163a7cb38a79c5b8853d3f76db5152172047b228c \
+	--chmod=644 https://huggingface.co/protectai/deberta-v3-base-prompt-injection-v2/resolve/90c9989b1a342275dd0d1a95aad283c04e075671/onnx/model.onnx /opt/pi-gate/model/model.onnx
+ADD --checksum=sha256:752fe5f0d5678ad563e1bd2ecc1ddf7a3ba7e2024d0ac1dba1a72975e26dff2f \
+	--chmod=644 https://huggingface.co/protectai/deberta-v3-base-prompt-injection-v2/resolve/90c9989b1a342275dd0d1a95aad283c04e075671/onnx/tokenizer.json /opt/pi-gate/model/tokenizer.json
+RUN chmod 755 /opt/pi-gate/model
 
 ENV PATH=/opt/pi-gate/.venv/bin:$PATH \
 	PYTHONUNBUFFERED=1 \

@@ -11,6 +11,8 @@ WORK="$(mktemp -d)"
 SINK="pi-docker-sink"
 export PI_DOCKER_HOME="$WORK/state"
 export PI_DOCKER_LOG_DIR="$WORK/logs"
+export PI_DOCKER_CONFIG_DIR="$WORK/config"
+export PI_DOCKER_RUNTIME_DIR="$WORK/run"
 trap 'docker rm -f "$SINK" >/dev/null 2>&1; rm -rf "$WORK"' EXIT
 
 fail() {
@@ -97,6 +99,20 @@ case "$LEAK" in
 esac
 case "$LEAK" in *"$SECRET"* | *10.96.0.42*) fail "level 2: a secret leaked" ;; esac
 grep -q '"masked"' "$PI_DOCKER_LOG_DIR"/*.jsonl || fail "level 2: no decision log"
+
+# Check level 3: web hosts need a rule or an approver
+in_container "curl -s -m 10 https://example.com" | grep -q 'pi-docker --approve' ||
+	fail "level 3: web host reachable without approval"
+mkdir -p "$PI_DOCKER_CONFIG_DIR"
+printf '%s\n' example.com "$SINK/attack" '!pastebin.com' >"$PI_DOCKER_CONFIG_DIR/allow.txt"
+in_container "$(http_code https://example.com)" | grep -qx 200 ||
+	fail "level 3: web rule does not allow the host"
+in_container "$(http_code https://pastebin.com)" | grep -qx 000 ||
+	fail "level 3: deny rule does not block the host"
+
+# Check level 3: pi-guard blocks a page with a hidden prompt injection
+in_container "curl -s -m 60 http://$SINK/attack" | grep -q 'prompt injection' ||
+	fail "level 3: pi-guard did not block the injection"
 
 # Check level 0: the open network of v0.2
 in_container "$(http_code https://example.com)" --open-network | grep -qx 200 ||

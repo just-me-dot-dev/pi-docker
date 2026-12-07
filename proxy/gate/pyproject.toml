@@ -1,9 +1,14 @@
 [project]
 name = "pi-gate"
-version = "0.4.0"
-description = "Egress proxy addon of pi-docker: provider pinning and data loss prevention."
+version = "0.5.0"
+description = "Egress proxy addon of pi-docker: provider pinning, data loss prevention, web approvals and prompt injection scanning."
 requires-python = ">=3.13"
-dependencies = ["mitmproxy>=12.3.1"]
+dependencies = [
+    "mitmproxy>=12.3.1",
+    "numpy>=2.3",
+    "onnxruntime>=1.23",
+    "tokenizers>=0.22",
+]
 
 [dependency-groups]
 dev = ["pytest>=9.0"]

@@ -4,6 +4,7 @@
 Tests for the decisions of the mitmproxy addon.
 """
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -97,7 +98,7 @@ def test_own_credential_passes(gate: Gate) -> None:
 	flow: http.HTTPFlow = request(
 		"api.anthropic.com", "/v1/messages", b"{}", authorization=f"Bearer {OWN}"
 	)
-	gate.request(flow)
+	asyncio.run(gate.request(flow))
 	assert flow.response is None
 
 
@@ -108,7 +109,7 @@ def test_foreign_credential_is_blocked(gate: Gate) -> None:
 	flow: http.HTTPFlow = request(
 		"api.anthropic.com", "/v1/files", b"data", x_api_key=FOREIGN
 	)
-	gate.request(flow)
+	asyncio.run(gate.request(flow))
 	assert blocked(flow)
 
 
@@ -118,7 +119,7 @@ def test_domain_fronting_is_blocked(gate: Gate) -> None:
 	"""
 	flow: http.HTTPFlow = request("api.anthropic.com", authorization=f"Bearer {OWN}")
 	flow.request.headers["host"] = "pastebin.com"
-	gate.request(flow)
+	asyncio.run(gate.request(flow))
 	assert blocked(flow)
 
 
@@ -128,7 +129,7 @@ def test_secrets_are_masked_in_body_path_and_headers(gate: Gate) -> None:
 	"""
 	body: bytes = json.dumps({"messages": [{"content": f"KEY={SECRET}"}]}).encode()
 	flow: http.HTTPFlow = request("example.com", f"/?q={SECRET}", body, x_note=SECRET)
-	gate.request(flow)
+	asyncio.run(gate.request(flow))
 	assert flow.response is None
 	assert SECRET not in flow.request.get_text()
 	assert SECRET not in flow.request.path
@@ -143,7 +144,7 @@ def test_own_token_stays_in_its_header(gate: Gate) -> None:
 	flow: http.HTTPFlow = request(
 		"api.anthropic.com", "/v1/messages", b"{}", authorization=f"Bearer {OWN}"
 	)
-	gate.request(flow)
+	asyncio.run(gate.request(flow))
 	assert flow.request.headers["authorization"] == f"Bearer {OWN}"
 
 
@@ -155,16 +156,16 @@ def test_login_host_is_not_masked_and_teaches_tokens(gate: Gate) -> None:
 	fresh: str = "sk-ant-oat01-" + "new" * 10
 	body: bytes = json.dumps({"refresh_token": refresh}).encode()
 	flow: http.HTTPFlow = request("platform.claude.com", "/v1/oauth/token", body)
-	gate.request(flow)
+	asyncio.run(gate.request(flow))
 	assert refresh in flow.request.get_text()
 
 	# Answer the refresh and use the new token
 	flow.response = tutils.tresp(content=json.dumps({"access_token": fresh}).encode())
-	gate.response(flow)
+	asyncio.run(gate.response(flow))
 	follow: http.HTTPFlow = request(
 		"api.anthropic.com", "/v1/messages", b"{}", authorization=f"Bearer {fresh}"
 	)
-	gate.request(follow)
+	asyncio.run(gate.request(follow))
 	assert follow.response is None
 
 
@@ -172,7 +173,7 @@ def test_log_has_no_secrets(gate: Gate, tmp_path: Path) -> None:
 	"""
 	The decision log names the kinds, never the values.
 	"""
-	gate.request(request("example.com", "/", f"x {SECRET}".encode()))
+	asyncio.run(gate.request(request("example.com", "/", f"x {SECRET}".encode())))
 	log: str = (tmp_path / "events.jsonl").read_text()
 	assert "openai-key" in log
 	assert SECRET not in log

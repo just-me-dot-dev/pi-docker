@@ -62,6 +62,12 @@ class Config:
 	credential_envs: tuple[str, ...]
 	log_path: Path | None
 	run_dir: Path
+	rule_files: tuple[Path, ...]
+	project: str
+	project_rules: str
+	approval_timeout: float
+	guard_dir: Path | None
+	guard_threshold: float
 
 	@classmethod
 	def from_env(cls, env: Mapping[str, str] = os.environ) -> "Config":
@@ -86,6 +92,9 @@ class Config:
 			env.get("PI_GATE_DLP", " ".join(CATEGORIES)).split()
 		)
 		log: str = env.get("PI_GATE_LOG", "")
+		rules: Path = Path(env.get("PI_GATE_RULES_DIR", "/etc/pi-gate/rules"))
+		project_rules: str = env.get("PI_GATE_PROJECT_RULES", "")
+		guard: str = env.get("PI_GATE_GUARD_DIR", "/opt/pi-gate/model")
 		return cls(
 			level=int(env.get("PI_GATE_LEVEL", "2")),
 			api_hosts=frozenset(api),
@@ -98,6 +107,13 @@ class Config:
 			credential_envs=tuple(env.get("PI_GATE_CREDENTIAL_ENVS", "").split()),
 			log_path=Path(log) if log else None,
 			run_dir=Path(env.get("PI_GATE_RUN_DIR", "/run/pi-gate")),
+			rule_files=(rules / "allow.txt",)
+			+ ((rules / project_rules,) if project_rules else ()),
+			project=env.get("PI_GATE_PROJECT", ""),
+			project_rules=project_rules,
+			approval_timeout=float(env.get("PI_GATE_APPROVAL_TIMEOUT", "60")),
+			guard_dir=Path(guard) if guard and Path(guard).is_dir() else None,
+			guard_threshold=float(env.get("PI_GATE_GUARD_THRESHOLD", "0.92")),
 		)
 
 	def kind(self, host: str) -> str | None:

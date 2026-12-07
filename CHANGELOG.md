@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.5.0
+
+- add level 3 and make it the default: the web is back, but other hosts need
+  a rule or your approval
+- add `pi-docker --approve`, a terminal that answers every session and shows
+  their decisions live; it runs in a container without a network
+- keep web rules in `~/.config/pi-docker`, globally and per project, with
+  paths, subdomains, methods and deny rules
+- scan web pages with pi-guard, a local prompt injection classifier
+  (ProtectAI DeBERTa v3, pinned by checksum), and block flagged pages unless
+  you allow them
+- show the host's local time in logs and the approver
+- serve an attack page from the test site and test level 3 in the smoke test
+
 ## v0.4.0
 
 - add level 2 and make it the default: a mitmproxy with the pi-gate addon

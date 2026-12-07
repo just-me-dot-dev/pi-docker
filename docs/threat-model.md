@@ -18,7 +18,9 @@ the damage to the project you started it in.
 | Network exposure | No ports are published, except the OAuth callback ports during `--login`, and then only on `127.0.0.1`. |
 | Uploads to arbitrary hosts | Levels 1 and 2: pi sits on an internal network without a route out. A proxy per session only lets the provider hosts and `--allow` hosts through. External names do not resolve, so DNS cannot carry data out either. |
 | Uploads to the provider with foreign keys | Level 2 (default): requests to provider hosts must carry your own credentials, learned from pi's login and `--env` at the start and from token refreshes. |
-| Known secrets and personal data | Level 2: keys, private keys, JWTs, IBANs, card numbers, e-mail addresses, phone numbers and IP addresses are masked in every request before it leaves. |
+| Known secrets and personal data | Levels 2 and 3: keys, private keys, JWTs, IBANs, card numbers, e-mail addresses, phone numbers and IP addresses are masked in every request before it leaves. |
+| Web hosts | Level 3 (default): every other host needs a rule or your approval in `pi-docker --approve`. Reading rules allow only `GET` and `HEAD`. Rules and approvals live outside the container; the approver runs without a network. |
+| Prompt injections in web pages | Level 3: pi-guard, a local classifier, reads every web response before the agent does. Flagged pages are blocked unless you allow them. |
 
 ## What the container does NOT protect
 
@@ -41,6 +43,17 @@ the agent sends with your own credentials reaches your account, and every
 `--allow` host gets whatever the agent sends, masked. Level 0
 (`--open-network`) and `--login` runs have full outbound network access. The
 PowerShell wrapper has no network levels yet.
+
+**Approved web hosts.** Anything you approve, the agent can read, and with a
+method rule also write to. A host you approve for reading still receives the
+URL, and data can hide in a path or query that does not match a known
+format. Approving many prompts in a row trains you to press `o`; prefer
+narrow path rules.
+
+**pi-guard is a classifier.** It misses injections that read like ordinary
+text, and only reads the first 16 windows of 510 tokens of a page. Content
+that does not come from the web, such as a README in the project or a
+dependency, is never scanned.
 
 **Masking is pattern matching.** It finds the listed formats. A password in
 prose, a key split across lines, an encoded value or your source code itself
