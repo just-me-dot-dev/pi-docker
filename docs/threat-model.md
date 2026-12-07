@@ -16,7 +16,9 @@ the damage to the project you started it in.
 | Host resources | Memory, process and optional CPU limits. tmpfs mounts are size-limited. |
 | Git hooks | `.git/hooks` and `.git/config` are read-only, so the agent cannot add a hook, `core.hooksPath`, `core.fsmonitor` or a filter driver that git on the host would run. |
 | Network exposure | No ports are published, except the OAuth callback ports during `--login`, and then only on `127.0.0.1`. |
-| Uploads to arbitrary hosts | Level 1 (default): pi sits on an internal network without a route out. A proxy per session only lets `CONNECT` to port 443 of the provider hosts and `--allow` hosts through. External names do not resolve, so DNS cannot carry data out either. |
+| Uploads to arbitrary hosts | Levels 1 and 2: pi sits on an internal network without a route out. A proxy per session only lets the provider hosts and `--allow` hosts through. External names do not resolve, so DNS cannot carry data out either. |
+| Uploads to the provider with foreign keys | Level 2 (default): requests to provider hosts must carry your own credentials, learned from pi's login and `--env` at the start and from token refreshes. |
+| Known secrets and personal data | Level 2: keys, private keys, JWTs, IBANs, card numbers, e-mail addresses, phone numbers and IP addresses are masked in every request before it leaves. |
 
 ## What the container does NOT protect
 
@@ -34,9 +36,24 @@ in the container (`pi-docker --shell`).
 **Allowed hosts.** Level 1 does not look into the traffic. Anything the agent
 sends to an allowed host goes through, including uploads to the model
 provider with an API key the agent chose, such as an attacker's key from a
-prompt injection. The same holds for every `--allow` host that accepts
-uploads. Level 0 (`--open-network`) and `--login` runs have full outbound
-network access. The PowerShell wrapper has no network levels yet.
+prompt injection. Level 2 stops foreign keys at the provider, but anything
+the agent sends with your own credentials reaches your account, and every
+`--allow` host gets whatever the agent sends, masked. Level 0
+(`--open-network`) and `--login` runs have full outbound network access. The
+PowerShell wrapper has no network levels yet.
+
+**Masking is pattern matching.** It finds the listed formats. A password in
+prose, a key split across lines, an encoded value or your source code itself
+are not masked.
+
+**The login file at the start.** Level 2 trusts every credential in
+`~/.pi-docker/agent/auth.json` when a session starts. The agent can write
+that file, so an agent of an earlier session could plant a key there. Check
+the file if you suspect misuse; `pi-docker` reads it only once per session.
+
+**The session CA.** Level 2 decrypts all traffic of the agent. The CA key
+stays in the proxy container and a temporary directory on your host, and is
+deleted when the session ends.
 
 **Your pi credentials.** The agent can read `~/.pi/agent/auth.json` inside the
 container; pi needs it. Use a login or an API key you can revoke, and revoke

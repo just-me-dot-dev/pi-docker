@@ -11,7 +11,10 @@ set -euo pipefail
 # Settings, overridable from the environment
 IMAGE="${PI_DOCKER_IMAGE:-pi-docker:latest}"
 PROXY_IMAGE="${PI_DOCKER_PROXY_IMAGE:-pi-docker-proxy:latest}"
-LEVEL="${PI_DOCKER_LEVEL:-1}"
+GATE_IMAGE="${PI_DOCKER_GATE_IMAGE:-pi-docker-gate:latest}"
+LEVEL="${PI_DOCKER_LEVEL:-2}"
+DLP="${PI_DOCKER_DLP:-keys pii network}"
+LOG_DIR="${PI_DOCKER_LOG_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/pi-docker/logs}"
 PROVIDERS="${PI_DOCKER_PROVIDERS:-anthropic}"
 ALLOW="${PI_DOCKER_ALLOW:-}"
 STATE_DIR="${PI_DOCKER_HOME:-$HOME/.pi-docker}"
@@ -44,7 +47,9 @@ is passed to pi unchanged.
 
 Wrapper options:
   --build [args]     Build the images, passing [args] to "docker build"
-  --level N          Network level: 1 = only the model provider (default),
+  --level N          Network level: 2 = only the model provider, with your
+                     own credentials, secrets masked (default);
+                     1 = only the model provider, nothing decrypted;
                      0 = open network as in pi-docker v0.2
   --open-network     Same as --level 0
   --allow HOST       Also allow HOST through the proxy (repeatable)
@@ -58,8 +63,13 @@ Wrapper options:
 
 Environment:
   PI_DOCKER_IMAGE    Image tag (default: pi-docker:latest)
-  PI_DOCKER_PROXY_IMAGE  Proxy image tag (default: pi-docker-proxy:latest)
-  PI_DOCKER_LEVEL    Network level (default: 1)
+  PI_DOCKER_PROXY_IMAGE  Level 1 proxy image (default: pi-docker-proxy:latest)
+  PI_DOCKER_GATE_IMAGE   Level 2 proxy image (default: pi-docker-gate:latest)
+  PI_DOCKER_LEVEL    Network level (default: 2)
+  PI_DOCKER_DLP      What level 2 masks: keys, pii, network
+                     (default: all three)
+  PI_DOCKER_LOG_DIR  Where level 2 writes its decision logs
+                     (default: ~/.local/state/pi-docker/logs)
   PI_DOCKER_PROVIDERS  Model providers to allow, from proxy/providers.txt
                      (default: anthropic)
   PI_DOCKER_ALLOW    More hosts to allow, separated by spaces
@@ -167,6 +177,7 @@ build_image() {
 	[ -f "$dir/Dockerfile" ] || die "Dockerfile not found in $dir"
 	"$ENGINE" build --tag "$IMAGE" "$@" "$(host_path "$dir")"
 	"$ENGINE" build --tag "$PROXY_IMAGE" "$@" "$(host_path "$dir/proxy/tinyproxy")"
+	"$ENGINE" build --tag "$GATE_IMAGE" "$@" "$(host_path "$dir/proxy/gate")"
 	exit 0
 }
 
@@ -241,27 +252,84 @@ start_proxy() {
 	RUN_DIR="$(cd "$RUN_DIR" && pwd -P)"
 	trap stop_proxy EXIT
 
-	# Write the allow list, readable for the unprivileged proxy user
-	write_tinyproxy_allow "$RUN_DIR/allow"
-	chmod 755 "$RUN_DIR"
-	chmod 644 "$RUN_DIR/allow"
-
-	# Create the networks and the proxy, then join it to the session network
+	# Create the networks and the proxy of the level, then join it to the
+	# session network
 	ensure_egress_network
 	"$ENGINE" network create --internal --label "pi-docker.session=$SESSION" \
 		"$SESSION_NET" >/dev/null
-	"$ENGINE" create --name "$PROXY" \
-		--label "pi-docker.session=$SESSION" \
-		--network "$EGRESS_NET" \
-		--cap-drop ALL \
-		--security-opt no-new-privileges \
-		--read-only \
-		--memory 256m \
-		--pids-limit 128 \
-		--mount "$(bind_mount "$RUN_DIR" /etc/pi-docker ro)" \
-		"$PROXY_IMAGE" >/dev/null
+	if [ "$LEVEL" -eq 1 ]; then
+		create_tinyproxy
+	else
+		create_gate
+	fi
 	"$ENGINE" network connect --alias "$PROXY_ALIAS" "$SESSION_NET" "$PROXY"
 	"$ENGINE" start "$PROXY" >/dev/null
+	[ "$LEVEL" -eq 1 ] || wait_for_ca
+}
+
+proxy_base_args() {
+	# Print the hardening arguments every proxy container gets, one per line
+	printf '%s\n' --name "$PROXY" --label "pi-docker.session=$SESSION" \
+		--network "$EGRESS_NET" --cap-drop ALL --security-opt no-new-privileges \
+		--read-only --pids-limit 128
+}
+
+create_tinyproxy() {
+	# Create the level 1 proxy: tinyproxy with the allow list, nothing is
+	# decrypted
+	local args=()
+	while IFS= read -r arg; do args+=("$arg"); done < <(proxy_base_args)
+	write_tinyproxy_allow "$RUN_DIR/allow"
+	chmod 755 "$RUN_DIR"
+	chmod 644 "$RUN_DIR/allow"
+	"$ENGINE" create "${args[@]}" --memory 256m \
+		--mount "$(bind_mount "$RUN_DIR" /etc/pi-docker ro)" \
+		"$PROXY_IMAGE" >/dev/null
+}
+
+create_gate() {
+	# Create the level 2 proxy: mitmproxy with the pi-gate addon. Its CA is
+	# created for this session only and its key never leaves the proxy.
+	local args=() name auth
+	while IFS= read -r arg; do args+=("$arg"); done < <(proxy_base_args)
+	mkdir -p "$RUN_DIR/ca" "$LOG_DIR"
+	LOG_FILE="$(date +%Y%m%d-%H%M%S)-$SESSION.jsonl"
+
+	# Your login, read once at the start to learn your own credentials
+	auth="$STATE_DIR/agent/auth.json"
+	if [ -f "$auth" ]; then
+		args+=(--mount "$(bind_mount "$auth" /etc/pi-gate/auth.json ro)")
+	fi
+
+	# Variables passed with --env are your credentials too
+	for name in $PASSED_ENVS; do args+=(--env "$name"); done
+
+	"$ENGINE" create "${args[@]}" --memory 512m \
+		${USER_ARGS[@]+"${USER_ARGS[@]}"} \
+		--tmpfs "/tmp:rw,nosuid,nodev,size=64m" \
+		--mount "$(bind_mount "$RUN_DIR/ca" /run/pi-gate/ca)" \
+		--mount "$(bind_mount "$LOG_DIR" /var/log/pi-gate)" \
+		--mount "$(bind_mount "$(repo_dir)/proxy/providers.txt" /etc/pi-gate/providers.txt ro)" \
+		--env "PI_GATE_LEVEL=$LEVEL" \
+		--env "PI_GATE_PROVIDERS=$PROVIDERS" \
+		--env "PI_GATE_ALLOW=$ALLOW" \
+		--env "PI_GATE_DLP=$DLP" \
+		--env "PI_GATE_CREDENTIAL_ENVS=$PASSED_ENVS" \
+		--env "PI_GATE_LOG=/var/log/pi-gate/$LOG_FILE" \
+		"$GATE_IMAGE" >/dev/null
+}
+
+wait_for_ca() {
+	# Wait until the gate has written its CA certificate
+	local tries=0
+	while [ ! -s "$RUN_DIR/ca/mitmproxy-ca-cert.pem" ]; do
+		tries=$((tries + 1))
+		if [ "$tries" -gt 100 ] || [ "$("$ENGINE" inspect -f '{{.State.Running}}' "$PROXY")" != true ]; then
+			"$ENGINE" logs "$PROXY" >&2 || true
+			die "the level 2 proxy did not start"
+		fi
+		sleep 0.1
+	done
 }
 
 # shellcheck disable=SC2329 # Invoked by the exit trap
@@ -284,6 +352,16 @@ proxy_env_args() {
 	done
 	printf '%s\n' --env "NO_PROXY=localhost,127.0.0.1" --env "no_proxy=localhost,127.0.0.1"
 	printf '%s\n' --env "NODE_USE_ENV_PROXY=1"
+
+	# Level 2 decrypts the traffic: trust only the CA of this session. It
+	# replaces the system bundle, so no other certificate is accepted.
+	[ "$LEVEL" -ge 2 ] || return 0
+	local bundle=/etc/ssl/certs/ca-certificates.crt
+	printf '%s\n' --mount "$(bind_mount "$RUN_DIR/ca/mitmproxy-ca-cert.pem" "$bundle" ro)"
+	for name in NODE_EXTRA_CA_CERTS SSL_CERT_FILE REQUESTS_CA_BUNDLE CURL_CA_BUNDLE \
+		GIT_SSL_CAINFO PIP_CERT; do
+		printf '%s\n' --env "$name=$bundle"
+	done
 }
 
 bind_mount() {
@@ -302,6 +380,7 @@ LOGIN=0
 SHELL_MODE=0
 UNSAFE_GIT=0
 EXTRA_ARGS=()
+PASSED_ENVS=""
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--build)
@@ -337,6 +416,7 @@ while [ $# -gt 0 ]; do
 		# An unset variable would remove the image default, so skip it
 		if [ -n "${!2+set}" ]; then
 			EXTRA_ARGS+=(--env "$2")
+			PASSED_ENVS="$PASSED_ENVS $2"
 		else
 			printf 'pi-docker: %s is not set on the host, not passing it\n' "$2" >&2
 		fi
@@ -357,8 +437,8 @@ done
 
 # Check the network level and the allowed hosts
 case "$LEVEL" in
-0 | 1) ;;
-*) die "unknown level: $LEVEL (use 0 or 1)" ;;
+0 | 1 | 2) ;;
+*) die "unknown level: $LEVEL (use 0, 1 or 2)" ;;
 esac
 for host in $ALLOW; do
 	valid_host "$host" || die "invalid host: $host"
@@ -372,9 +452,12 @@ fi
 # Check the images and the working directory
 "$ENGINE" image inspect "$IMAGE" >/dev/null 2>&1 ||
 	die "image $IMAGE not found; build it with: pi-docker --build"
-if [ "$LEVEL" -ge 1 ]; then
+if [ "$LEVEL" -eq 1 ]; then
 	"$ENGINE" image inspect "$PROXY_IMAGE" >/dev/null 2>&1 ||
 		die "image $PROXY_IMAGE not found; build it with: pi-docker --build"
+elif [ "$LEVEL" -ge 2 ]; then
+	"$ENGINE" image inspect "$GATE_IMAGE" >/dev/null 2>&1 ||
+		die "image $GATE_IMAGE not found; build it with: pi-docker --build"
 fi
 CWD="$(pwd -P)"
 check_workspace "$CWD"

@@ -57,8 +57,11 @@ pi-docker            # exactly like pi, but contained
 - **Host pi stays clean.** Your host `~/.pi` is never mounted, so the agent
   cannot plant extensions or instructions that an unsandboxed pi would load.
 - **Locked network.** pi reaches your model provider and nothing else. All
-  traffic goes through a small proxy with an allowlist; the container itself
-  has no route to the internet.
+  traffic goes through a proxy with an allowlist; the container itself has
+  no route to the internet.
+- **No foreign keys, no leaked secrets.** The proxy only lets your own
+  credentials reach the provider, and masks API keys, IBANs, card numbers,
+  e-mail addresses, phone numbers and IP addresses before they leave.
 - **Git hook protection.** `.git/hooks` and `.git/config` are read-only, so
   the agent cannot make git on your host run code.
 - **Resource limits.** Memory, process and optional CPU limits.
@@ -179,7 +182,7 @@ pi-docker --shell                          # bash in the container, for debuggin
 | Option | Description |
 |---|---|
 | `--build [args]` | Build the images. Extra arguments go to `docker build`. |
-| `--level N` | Network level, see [Network](#network). `1` (default) allows only the model provider, `0` is the open network. |
+| `--level N` | Network level, see [Network](#network). `2` (default) and `1` allow only the model provider, `0` is the open network. |
 | `--open-network` | Same as `--level 0`. |
 | `--allow HOST` | Also let `HOST` through the proxy. Repeatable. |
 | `--login` | Publish the OAuth callback ports for this run. This run uses an open network. See [Authentication](#authentication). |
@@ -201,7 +204,10 @@ The wrapper reads these environment variables:
 |---|---|---|
 | `PI_DOCKER_IMAGE` | `pi-docker:latest` | Image to run and to tag when building. |
 | `PI_DOCKER_PROXY_IMAGE` | `pi-docker-proxy:latest` | Image of the level 1 proxy. |
-| `PI_DOCKER_LEVEL` | `1` | Network level, see [Network](#network). |
+| `PI_DOCKER_GATE_IMAGE` | `pi-docker-gate:latest` | Image of the level 2 proxy. |
+| `PI_DOCKER_LEVEL` | `2` | Network level, see [Network](#network). |
+| `PI_DOCKER_DLP` | `keys pii network` | What level 2 masks, see [Masking](#masking). |
+| `PI_DOCKER_LOG_DIR` | `~/.local/state/pi-docker/logs` | Decision logs of level 2, one file per session. |
 | `PI_DOCKER_PROVIDERS` | `anthropic` | Model providers to allow, separated by spaces. Names from [`proxy/providers.txt`](proxy/providers.txt). |
 | `PI_DOCKER_ALLOW` | none | More hosts to allow, separated by spaces. |
 | `PI_DOCKER_HOME` | `~/.pi-docker` | Host directory mounted as `~/.pi` in the container. |
@@ -228,15 +234,15 @@ pi container ──(internal network, no route out)──▶ proxy ──▶ api
 ```
 
 Every session gets its own internal network and its own proxy container. The
-proxy is a small [tinyproxy](https://tinyproxy.github.io/) that only accepts
-`CONNECT` to port 443 of allowed hosts. It never decrypts your traffic. The
 container has no other way out: a direct connection fails, and external host
-names do not even resolve. Both are removed when pi exits.
+names do not even resolve, so DNS cannot carry data out either. Both are
+removed when pi exits.
 
-| Level | What pi can reach |
-|---|---|
-| `1` (default) | The hosts of the providers in `PI_DOCKER_PROVIDERS`, plus `--allow` hosts. |
-| `0` | Everything, as in v0.2. Use `--open-network`. |
+| Level | Proxy | What it does |
+|---|---|---|
+| `2` (default) | [mitmproxy](https://mitmproxy.org) with the pi-gate addon | Allows only the provider and `--allow` hosts. Lets only **your own** credentials reach the provider. Masks secrets and personal data in everything that goes out. Logs every decision. |
+| `1` | [tinyproxy](https://tinyproxy.github.io/) | Allows only the provider and `--allow` hosts. Never decrypts your traffic. |
+| `0` | none | Open network, as in v0.2. Use `--open-network`. |
 
 Pick your providers by name; the hosts of each are listed in
 [`proxy/providers.txt`](proxy/providers.txt):
@@ -256,13 +262,59 @@ Without them, `npm install`, `pip install`, web fetches and pi package updates
 fail inside the container. That is the point: nothing leaves unless you allow
 it.
 
-> [!IMPORTANT]
-> An allowed host is still a way out. Everything pi sends to your provider,
-> it sends with credentials it can choose. A prompt injection could, for
-> example, upload project files to the attacker's account at the same
-> provider, with the attacker's API key
-> ([Claude Pirate](https://embracethered.com/blog/posts/2025/claude-abusing-network-access-and-anthropic-api-for-data-exfiltration/)).
-> Level 1 stops uploads to anywhere else, not to the provider itself.
+### Why level 1 is not enough
+
+An allowed host is still a way out. A prompt injection can tell pi to upload
+project files to the **attacker's** account at your own provider, with the
+attacker's API key
+([Claude Pirate](https://embracethered.com/blog/posts/2025/claude-abusing-network-access-and-anthropic-api-for-data-exfiltration/)).
+Level 1 only sees the host name, `api.anthropic.com`, and lets it through.
+
+Level 2 decrypts the traffic with a CA that is created for one session and
+whose key never leaves the proxy. pi trusts only that CA. The proxy then:
+
+- **pins the provider:** it learns your credentials from pi's login and from
+  `--env` variables once at the start, and from token refreshes during the
+  session. A request to a provider host with any other key gets a 403.
+- **refuses domain fronting:** a `Host` header that names another host than
+  the connection gets a 403.
+- **masks secrets and personal data** in URLs, headers and bodies, see below.
+- **allows HTTP only:** raw TCP in a tunnel, other ports and UDP are refused.
+  Connections are lazy, so a blocked host is never even looked up.
+- **logs every decision** to `~/.local/state/pi-docker/logs`, outside the
+  container. Masked values never appear in the log.
+
+### Masking
+
+Everything pi sends to the provider is part of the conversation: every file
+it read, every command output. When pi reads a `.env`, the key in it goes to
+your provider in the next request. Level 2 replaces it first:
+
+```text
+OPENAI_API_KEY=sk-proj-…     →   OPENAI_API_KEY=MASKED-openai-key-558cab2c
+CUSTOMER_IBAN=DE89 3704 …     →   CUSTOMER_IBAN=MASKED-iban-7f377fd5
+DB_HOST=10.96.0.42            →   DB_HOST=MASKED-ipv4-9aef840c
+```
+
+The same value always gets the same placeholder, so pi can still tell values
+apart and the provider's prompt cache keeps working. The real value never
+leaves your machine, so pi cannot use it either.
+
+| Category | Masks |
+|---|---|
+| `keys` | Anthropic, OpenAI, OpenRouter, GitHub, AWS, Google, Slack and Stripe keys, private key blocks, JWTs |
+| `pii` | IBANs (mod-97 checked), card numbers (Luhn checked), e-mail addresses, international phone numbers |
+| `network` | IPv4 addresses, except `127.0.0.1` and `0.0.0.0` |
+
+Turn categories off when they get in the way, for example IP addresses in an
+infrastructure repository:
+
+```sh
+PI_DOCKER_DLP="keys pii" pi-docker
+```
+
+Masking is pattern matching. It catches the formats above, not a password in
+prose or a key split across lines.
 
 ## Authentication
 
@@ -402,8 +454,10 @@ started it in. It does **not** make the agent trustworthy. In particular:
 - Files your tools later run on the host, such as `Makefile`, `package.json`
   scripts, `.envrc` or IDE tasks, are editable. Review changes before running
   them outside the container.
-- The agent can still send data to the allowed hosts, including your model
-  provider, with credentials of its choice. See [Network](#network).
+- The agent can still send data to the allowed hosts. At level 2 it cannot
+  use foreign credentials at the provider, and known secret formats are
+  masked; everything else, including your code, reaches the provider. See
+  [Network](#network).
 
 Read the full [threat model](docs/threat-model.md) before relying on
 `pi-docker`. The [blog post](https://just-me.dev/blog/pi-docker.html) walks
@@ -462,11 +516,20 @@ always paste the final redirect URL from the browser into pi instead.
 </details>
 
 <details>
-<summary><code>CONNECT tunnel failed, response 403</code> or a fetch error</summary>
+<summary><code>CONNECT tunnel failed, response 403</code>, <code>pi-docker blocked this request</code> or a fetch error</summary>
 
 The proxy blocked a host that is not allowed. Allow it for the run with
 `--allow HOST`, add its provider to `PI_DOCKER_PROVIDERS`, or, if you trust
-the task, use `--open-network`.
+the task, use `--open-network`. The level 2 log in
+`~/.local/state/pi-docker/logs` says why a request was blocked.
+</details>
+
+<details>
+<summary>pi sees <code>MASKED-…</code> instead of a value it needs</summary>
+
+Level 2 masked it on the way to the provider. Turn the category off with
+`PI_DOCKER_DLP`, for example `PI_DOCKER_DLP="keys pii"` keeps IP addresses,
+or use `--level 1` for the run.
 </details>
 
 <details>
@@ -491,14 +554,18 @@ bin/pi-docker           wrapper for macOS, Linux, WSL and Git Bash
 bin/pi-docker.ps1       wrapper for Windows PowerShell
 proxy/providers.txt     model providers and their hosts
 proxy/tinyproxy/        level 1 egress proxy image
+proxy/gate/             level 2 egress proxy image and the pi-gate addon
+tests/sink.py           fake paste site for the smoke test
 tests/smoke.sh          checks the hardening against a built image
 docs/threat-model.md    what is and is not protected
 ```
 
-Run the smoke test after building the image:
+Run the smoke test after building the images, and the unit tests of the
+level 2 addon:
 
 ```sh
 bin/pi-docker --build && tests/smoke.sh
+(cd proxy/gate && uv run pytest)
 ```
 
 CI lints the scripts (shellcheck, hadolint, PSScriptAnalyzer), builds the

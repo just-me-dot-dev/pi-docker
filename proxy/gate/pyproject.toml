@@ -1,0 +1,31 @@
+[project]
+name = "pi-gate"
+version = "0.4.0"
+description = "Egress proxy addon of pi-docker: provider pinning and data loss prevention."
+requires-python = ">=3.13"
+dependencies = ["mitmproxy>=12.3.1"]
+
+[dependency-groups]
+dev = ["pytest>=9.0"]
+
+[tool.uv]
+default-groups = ["dev"]
+package = true
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = ""
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff.format]
+indent-style = "tab"
+
+[tool.ruff.lint]
+select = ["E", "F", "EXE"]
+# Library modules keep the shebang but are not executable.
+ignore = ["EXE001"]

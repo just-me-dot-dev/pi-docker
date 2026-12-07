@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.4.0
+
+- add level 2 and make it the default: a mitmproxy with the pi-gate addon
+  that decrypts with a CA per session
+- pin provider hosts to your own credentials, so an attacker's key cannot
+  upload to the provider
+- mask keys, private keys, JWTs, IBANs, card numbers, e-mail addresses, phone
+  numbers and IP addresses in URLs, headers and bodies; choose with
+  `PI_DOCKER_DLP`
+- refuse domain fronting, raw TCP, other ports and UDP
+- log every decision to `~/.local/state/pi-docker/logs`
+- test level 2 against a local fake paste site, run the addon's unit tests
+  and ruff in CI
+
 ## v0.3.0
 
 - lock the network by default: pi reaches only its model provider, through

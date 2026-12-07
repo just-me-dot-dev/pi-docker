@@ -25,6 +25,15 @@ jobs:
           dockerfile: Dockerfile
           recursive: true
 
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: ruff
+        run: uvx ruff check . && uvx ruff format --check .
+
+      - name: Gate tests
+        working-directory: proxy/gate
+        run: uv run pytest -q
+
       - name: PSScriptAnalyzer
         shell: pwsh
         run: |
@@ -61,6 +70,14 @@ jobs:
           load: true
           push: false
           tags: pi-docker-proxy:latest
+
+      - name: Build gate image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: proxy/gate
+          load: true
+          push: false
+          tags: pi-docker-gate:latest
 
       - name: Smoke test
         run: tests/smoke.sh

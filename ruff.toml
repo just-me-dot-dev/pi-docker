@@ -1,0 +1,7 @@
+[format]
+indent-style = "tab"
+
+[lint]
+select = ["E", "F", "EXE"]
+# Library modules keep the shebang but are not executable.
+ignore = ["EXE001"]
