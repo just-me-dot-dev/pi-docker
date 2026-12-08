@@ -24,8 +24,10 @@ pi-docker            # exactly like pi, but contained
 
 > [!TIP]
 > Read the story behind it on the blog:
-> **[pi-docker: I put pi in a box](https://just-me.dev/blog/pi-docker.html)**.
-> It covers why a coding agent needs a box and how each control works.
+> **[pi-docker: I put pi in a box](https://just-me.dev/blog/pi-docker.html)**
+> covers why a coding agent needs a box and how each control works, and
+> **[part 2: the network](https://just-me.dev/blog/pi-docker-network)** walks
+> through the three network levels.
 
 ## Contents
 

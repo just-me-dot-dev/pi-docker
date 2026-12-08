@@ -3,6 +3,7 @@
 ## v0.10.1
 
 - update pi to 1.8.0
+- link the blog post about the network levels from the README
 
 ## v0.10.0
 
