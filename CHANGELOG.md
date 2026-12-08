@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.10.3
+
+- update the base images: node digest, uv 0.13.13, alpine 3.25 for tinyproxy
+- move the level 2 and 3 proxy to Python 3.14
+- group the Dependabot updates into one pull request per ecosystem, and leave
+  Python minor updates to a manual move, like Node.js majors
+
 ## v0.10.2
 
 - refuse a writable mount of a protected path even when it does not exist yet

@@ -1,30 +1,33 @@
 version: 2
 updates:
   - package-ecosystem: docker
-    directory: /
+    directories: [/, /proxy/tinyproxy, /proxy/gate]
     schedule:
       interval: weekly
+    groups:
+      # One pull request a week for all base images
+      docker:
+        patterns: ["*"]
     ignore:
       # Stay on the Node.js LTS line; move to the next LTS major by hand
       - dependency-name: node
         update-types: ["version-update:semver-major"]
-
-  - package-ecosystem: docker
-    directory: /proxy/tinyproxy
-    schedule:
-      interval: weekly
-
-  - package-ecosystem: docker
-    directory: /proxy/gate
-    schedule:
-      interval: weekly
+      # pi-guard needs onnxruntime wheels for the new Python first; move by hand
+      - dependency-name: python
+        update-types: ["version-update:semver-minor"]
 
   - package-ecosystem: uv
     directory: /proxy/gate
     schedule:
       interval: weekly
+    groups:
+      python:
+        patterns: ["*"]
 
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
