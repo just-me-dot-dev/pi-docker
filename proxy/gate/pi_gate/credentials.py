@@ -9,13 +9,33 @@ import base64
 import json
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+from urllib.parse import parse_qsl
 
 # Shorter strings are not treated as credentials (ids, expiry times, names)
 MIN_LENGTH: int = 16
 
 # Headers and query parameters that carry an API key or token
-_KEY_HEADERS: tuple[str, ...] = ("x-api-key", "api-key", "x-goog-api-key")
-_KEY_PARAMS: tuple[str, ...] = ("key", "api_key", "api-key")
+KEY_HEADERS: tuple[str, ...] = (
+	"authorization",
+	"x-api-key",
+	"api-key",
+	"x-goog-api-key",
+)
+KEY_PARAMS: tuple[str, ...] = ("key", "api_key", "api-key")
+
+# Top-level body fields that carry an API key or token
+_BODY_FIELDS: tuple[str, ...] = (
+	"api_key",
+	"apikey",
+	"api-key",
+	"key",
+	"token",
+	"access_token",
+	"refresh_token",
+	"id_token",
+	"client_secret",
+	"password",
+)
 
 # Token response fields that hold credentials
 _TOKEN_FIELDS: tuple[str, ...] = (
@@ -75,15 +95,50 @@ def extract(headers: Mapping[str, str], query: Mapping[str, str]) -> list[str]:
 	found: list[str] = []
 	if "authorization" in headers:
 		found += _from_authorization(headers["authorization"])
-	for name in _KEY_HEADERS:
+	for name in KEY_HEADERS[1:]:
 		if headers.get(name):
 			found.append(headers[name].strip())
 
 	# Read API keys passed in the URL
-	for name in _KEY_PARAMS:
+	for name in KEY_PARAMS:
 		if query.get(name):
 			found.append(query[name].strip())
 	return found
+
+
+def parse_body(body: bytes, content_type: str) -> Mapping[str, object] | None:
+	"""
+	This function returns the fields of a JSON object or form body, or None
+	when the body is neither.
+	"""
+	# Read a form body
+	text: str = body.decode("utf-8", "replace")
+	if "x-www-form-urlencoded" in content_type.lower():
+		return dict(parse_qsl(text, keep_blank_values=True))
+
+	# Read a JSON object
+	try:
+		data: object = json.loads(text)
+	except ValueError:
+		return None
+	return data if isinstance(data, Mapping) else None
+
+
+def from_body(body: bytes, content_type: str) -> list[str]:
+	"""
+	This function returns the credentials in the top-level fields of a JSON
+	or form body that are long enough to be one.
+	"""
+	fields: Mapping[str, object] | None = parse_body(body, content_type)
+	if fields is None:
+		return []
+	return [
+		value
+		for name, value in fields.items()
+		if name.lower() in _BODY_FIELDS
+		and isinstance(value, str)
+		and len(value) >= MIN_LENGTH
+	]
 
 
 class CredentialStore:
@@ -142,3 +197,9 @@ class CredentialStore:
 		This method returns the credentials that are not yours.
 		"""
 		return [c for c in credentials if c not in self.own]
+
+	def is_own(self, credential: object) -> bool:
+		"""
+		This method tells whether a value is one of your credentials.
+		"""
+		return isinstance(credential, str) and credential in self.own

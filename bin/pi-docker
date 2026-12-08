@@ -17,6 +17,7 @@ LEVEL="${PI_DOCKER_LEVEL:-2}"
 DLP="${PI_DOCKER_DLP:-keys pii network}"
 GUARD="${PI_DOCKER_GUARD:-1}"
 GUARD_THRESHOLD="${PI_DOCKER_GUARD_THRESHOLD:-0.92}"
+WEB_BUDGET="${PI_DOCKER_WEB_BUDGET:-512k}"
 STATE_ROOT="${XDG_STATE_HOME:-$HOME/.local/state}/pi-docker"
 LOG_DIR="${PI_DOCKER_LOG_DIR:-$STATE_ROOT/logs}"
 GIT_SIG_DIR="$STATE_ROOT/git"
@@ -104,6 +105,8 @@ Environment:
   PI_DOCKER_GUARD    1 = scan web content with pi-guard at level 3
                      (default), 0 = off and do not build its image
   PI_DOCKER_GUARD_THRESHOLD  Score from which pi-guard flags (default: 0.92)
+  PI_DOCKER_WEB_BUDGET  Bytes of URLs and headers a level 2 or 3 session may
+                     send to hosts that are not allowed (default: 512k)
   PI_DOCKER_PROVIDERS  Model providers to allow, from proxy/providers.txt
                      (default: anthropic)
   PI_DOCKER_ALLOW    Hosts pi may send data to, separated by spaces
@@ -616,9 +619,17 @@ provider_hosts() {
 }
 
 file_hosts() {
-	# Print the hosts of the allow file, one per line
+	# Print the hosts of the allow file, one per line. Lines that are not a
+	# host name are skipped with a note, so they never become a pattern.
+	local host
 	[ -f "$ALLOW_FILE" ] || return 0
-	sed 's/#.*//' "$ALLOW_FILE" | awk 'NF { print tolower($1) }'
+	sed 's/#.*//' "$ALLOW_FILE" | awk 'NF { print tolower($1) }' | while IFS= read -r host; do
+		if valid_host "$host"; then
+			printf '%s\n' "$host"
+		else
+			printf 'pi-docker: allow file: not a host name, skipped: %s\n' "$host" >&2
+		fi
+	done
 }
 
 allowed_hosts() {
@@ -826,13 +837,16 @@ create_gate() {
 		--env "TZ=$(host_tz)" \
 		--env "PI_GATE_GUARD_DIR=$guard_dir" \
 		--env "PI_GATE_GUARD_THRESHOLD=$GUARD_THRESHOLD" \
+		--env "PI_GATE_WEB_BUDGET=$WEB_BUDGET" \
 		"$image" >/dev/null
 }
 
 wait_for_ca() {
-	# Wait until the gate has written its CA certificate
+	# Wait until the gate has written its CA certificate and its first log
+	# line, which it does only once its checks are loaded. Without them
+	# mitmproxy would be an open proxy.
 	local tries=0
-	while [ ! -s "$RUN_DIR/ca/mitmproxy-ca-cert.pem" ]; do
+	while [ ! -s "$RUN_DIR/ca/mitmproxy-ca-cert.pem" ] || [ ! -s "$LOG_DIR/$LOG_FILE" ]; do
 		tries=$((tries + 1))
 		if [ "$tries" -gt 100 ] || [ "$("$ENGINE" inspect -f '{{.State.Running}}' "$PROXY")" != true ]; then
 			"$ENGINE" logs "$PROXY" >&2 || true

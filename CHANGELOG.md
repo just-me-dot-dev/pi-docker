@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.10.5
+
+- security: make the level 2 and 3 proxy fail closed. A request it cannot
+  judge, such as a `GET` with a body in a broken `Content-Encoding`, was
+  forwarded unchecked; now every hook blocks on an error, and the session
+  does not start when the checks fail to load
+- security: let login hosts take only refreshes of your own token, and learn
+  new tokens only from those; an agent could upload to login hosts and make
+  the proxy trust an attacker's token
+- security: refuse repeated credentials, credentials in the body and
+  uploads without a credential at provider hosts, and remove cookies
+- security: refuse headers over 4 KiB to web hosts, and limit what a session
+  sends in URLs and headers to hosts that are not allowed to 512 KiB
+  (`PI_DOCKER_WEB_BUDGET`)
+- security: keep the read-only web on the public internet; web hosts that
+  resolve to your network, the host or cloud metadata are refused
+- mask paths of refused requests in the log and strip control characters
+  from its terminal lines
+- skip lines of the allow file that are not host names
 ## v0.10.4
 
 - security: stop the agent from making git on the host run code. `.git` is

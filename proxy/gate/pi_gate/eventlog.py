@@ -6,10 +6,14 @@ reach and as a short line on stdout.
 """
 
 import json
+import re
 import sys
 import time
 from pathlib import Path
 from typing import TextIO
+
+# Control characters, which could steer a terminal that shows the log
+_CONTROL: re.Pattern[str] = re.compile("[\x00-\x1f\x7f-\x9f]")
 
 
 class EventLog:
@@ -43,4 +47,5 @@ class EventLog:
 			with self.path.open("a") as file:
 				file.write(json.dumps(record) + "\n")
 		details: str = " ".join(f"{k}={v}" for k, v in fields.items())
-		print(f"pi-gate {action} {details}", file=self.stream, flush=True)
+		line: str = _CONTROL.sub("?", f"pi-gate {action} {details}")
+		print(line, file=self.stream, flush=True)

@@ -16,6 +16,7 @@ from pi_gate.addon import Gate
 from pi_gate.config import Config, parse_providers
 
 OWN: str = "sk-ant-oat01-" + "own" * 10
+REFRESH: str = "sk-ant-ort01-" + "ref" * 10
 FOREIGN: str = "sk-ant-api03-" + "evil" * 10
 SECRET: str = "sk-proj-" + "Zx9_" * 12
 PROVIDERS: str = "anthropic api.anthropic.com auth:platform.claude.com\n"
@@ -30,7 +31,7 @@ def gate(tmp_path: Path) -> Gate:
 	providers: Path = tmp_path / "providers.txt"
 	providers.write_text(PROVIDERS)
 	auth: Path = tmp_path / "auth.json"
-	auth.write_text(json.dumps({"anthropic": {"access": OWN}}))
+	auth.write_text(json.dumps({"anthropic": {"access": OWN, "refresh": REFRESH}}))
 	env: dict[str, str] = {
 		"PI_GATE_PROVIDERS_FILE": str(providers),
 		"PI_GATE_AUTH_FILE": str(auth),
@@ -235,16 +236,29 @@ def test_own_token_stays_in_its_header(gate: Gate) -> None:
 	assert flow.request.headers["authorization"] == f"Bearer {OWN}"
 
 
+def refresh(token: str) -> http.HTTPFlow:
+	"""
+	This function builds a refresh request to the login host.
+	"""
+	body: str = json.dumps({"grant_type": "refresh_token", "refresh_token": token})
+	return request(
+		"platform.claude.com",
+		"/v1/oauth/token",
+		body.encode(),
+		content_type="application/json",
+	)
+
+
 def test_login_host_is_not_masked_and_teaches_tokens(gate: Gate) -> None:
 	"""
-	A refresh request keeps its token, and the new token becomes yours.
+	A refresh of your own token keeps the token, and the new token becomes
+	yours.
 	"""
-	refresh: str = "sk-ant-ort01-" + "ref" * 10
 	fresh: str = "sk-ant-oat01-" + "new" * 10
-	body: bytes = json.dumps({"refresh_token": refresh}).encode()
-	flow: http.HTTPFlow = request("platform.claude.com", "/v1/oauth/token", body)
+	flow: http.HTTPFlow = refresh(REFRESH)
 	asyncio.run(gate.request(flow))
-	assert refresh in flow.request.get_text()
+	assert flow.response is None
+	assert REFRESH in flow.request.get_text()
 
 	# Answer the refresh and use the new token
 	flow.response = tutils.tresp(content=json.dumps({"access_token": fresh}).encode())
@@ -256,6 +270,48 @@ def test_login_host_is_not_masked_and_teaches_tokens(gate: Gate) -> None:
 	assert follow.response is None
 
 
+def test_refresh_with_a_foreign_token_is_blocked(gate: Gate) -> None:
+	"""
+	A refresh with an attacker's refresh token is refused, so its answer
+	never teaches the gate an attacker's access token.
+	"""
+	flow: http.HTTPFlow = refresh("sk-ant-ort01-" + "evil" * 10)
+	asyncio.run(gate.request(flow))
+	assert blocked(flow)
+	flow.response = tutils.tresp(content=json.dumps({"access_token": FOREIGN}).encode())
+	asyncio.run(gate.response(flow))
+	assert FOREIGN not in gate.credentials.own
+
+
+@pytest.mark.parametrize(
+	"body",
+	[
+		b"PACK project files",
+		b'{"grant_type": "authorization_code", "code": "abc"}',
+		b'{"grant_type": "client_credentials"}',
+	],
+)
+def test_login_host_takes_nothing_but_refreshes(gate: Gate, body: bytes) -> None:
+	"""
+	Uploads and other grants to a login host are refused.
+	"""
+	flow: http.HTTPFlow = request("platform.claude.com", "/upload", body)
+	asyncio.run(gate.request(flow))
+	assert blocked(flow)
+	assert b"pi-docker --login" in flow.response.content
+
+
+def test_learning_needs_a_refresh_request(gate: Gate) -> None:
+	"""
+	A token in any other answer of a login host is not learned.
+	"""
+	flow: http.HTTPFlow = get("platform.claude.com", "/api/thing")
+	asyncio.run(gate.request(flow))
+	flow.response = tutils.tresp(content=json.dumps({"token": FOREIGN}).encode())
+	asyncio.run(gate.response(flow))
+	assert FOREIGN not in gate.credentials.own
+
+
 def test_log_has_no_secrets(gate: Gate, tmp_path: Path) -> None:
 	"""
 	The decision log names the kinds, never the values.
@@ -264,3 +320,122 @@ def test_log_has_no_secrets(gate: Gate, tmp_path: Path) -> None:
 	log: str = (tmp_path / "events.jsonl").read_text()
 	assert "openai-key" in log
 	assert SECRET not in log
+
+
+def test_undecodable_body_fails_closed(gate: Gate) -> None:
+	"""
+	A body with a broken Content-Encoding is blocked, not forwarded unchecked.
+	"""
+	flow: http.HTTPFlow = get("docs.python.org", content_encoding="gzip")
+	flow.request.raw_content = b"not gzip" * 1000
+	asyncio.run(gate.request(flow))
+	assert blocked(flow)
+
+
+def test_an_error_in_a_check_blocks(
+	gate: Gate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+	"""
+	Any error while checking a request blocks it.
+	"""
+
+	def broken(flow: http.HTTPFlow) -> bool:
+		"""
+		This function fails like a bug in a check.
+		"""
+		raise KeyError("bug")
+
+	monkeypatch.setattr(gate, "read_only", broken)
+	flow: http.HTTPFlow = get("docs.python.org")
+	asyncio.run(gate.request(flow))
+	assert blocked(flow)
+
+
+def test_large_headers_to_a_web_host_are_blocked(gate: Gate) -> None:
+	"""
+	Headers can carry data out as well as a body.
+	"""
+	flow: http.HTTPFlow = get("docs.python.org", x_data="a" * 5000)
+	asyncio.run(gate.request(flow))
+	assert blocked(flow)
+
+
+def test_reads_share_a_budget(tmp_path: Path) -> None:
+	"""
+	Many small reads stop when the session's budget is used up.
+	"""
+	providers: Path = tmp_path / "providers.txt"
+	providers.write_text(PROVIDERS)
+	env: dict[str, str] = {
+		"PI_GATE_PROVIDERS_FILE": str(providers),
+		"PI_GATE_AUTH_FILE": str(tmp_path / "none"),
+		"PI_GATE_WEB_BUDGET": "2k",
+	}
+	gate: Gate = Gate(Config.from_env(env))
+	results: list[bool] = []
+	for index in range(40):
+		flow: http.HTTPFlow = get("docs.python.org", f"/chunk/{index}/" + "a" * 50)
+		asyncio.run(gate.request(flow))
+		results.append(blocked(flow))
+	assert not results[0]
+	assert results[-1]
+
+
+def test_trailers_count_as_sending(gate: Gate) -> None:
+	"""
+	A GET with trailers sends data.
+	"""
+	flow: http.HTTPFlow = get("docs.python.org")
+	flow.request.trailers = http.Headers(x_data="secret")
+	asyncio.run(gate.request(flow))
+	assert blocked(flow)
+
+
+@pytest.mark.parametrize(
+	("path", "headers", "body"),
+	[
+		(f"/v1/files?key={OWN}&key={FOREIGN}", {}, b"data"),
+		("/v1/files", {}, json.dumps({"api_key": FOREIGN}).encode()),
+		("/v1/files", {}, b"data"),
+	],
+)
+def test_provider_pinning_has_no_gaps(
+	gate: Gate, path: str, headers: dict[str, str], body: bytes
+) -> None:
+	"""
+	Repeated parameters, keys in the body and uploads without any credential
+	are refused at the provider.
+	"""
+	flow: http.HTTPFlow = request(
+		"api.anthropic.com", path, body, content_type="application/json", **headers
+	)
+	asyncio.run(gate.request(flow))
+	assert blocked(flow)
+
+
+def test_cookies_are_removed_at_the_provider(gate: Gate) -> None:
+	"""
+	A session cookie could log the agent in to another account.
+	"""
+	flow: http.HTTPFlow = request(
+		"api.anthropic.com",
+		"/v1/messages",
+		b"{}",
+		authorization=f"Bearer {OWN}",
+		cookie="sessionKey=x",
+	)
+	asyncio.run(gate.request(flow))
+	assert flow.response is None
+	assert "cookie" not in flow.request.headers
+
+
+def test_blocked_paths_are_logged_masked(gate: Gate, tmp_path: Path) -> None:
+	"""
+	A refused request to the provider does not put a secret into the log.
+	"""
+	flow: http.HTTPFlow = request(
+		"api.anthropic.com", f"/v1/files?note={SECRET}", b"x", x_api_key=FOREIGN
+	)
+	asyncio.run(gate.request(flow))
+	assert blocked(flow)
+	assert SECRET not in (tmp_path / "events.jsonl").read_text()
