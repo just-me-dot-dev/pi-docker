@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.7.0
+
+- make the web read-only at level 2 (the default) and level 3: `GET` and
+  `HEAD` reach any site, sending data needs `--allow HOST`
+- refuse writes, WebSockets and URLs over 1024 characters to hosts that are
+  not allowed, with an answer that tells pi the command to give you
+- let level 3 block flagged pages with the sentence and a `--trust HOST` hint
+- remove `--approve`, the web rules files and the approver
+
 ## v0.6.0
 
 - make level 2 the default again; level 3 is opt-in with `--level 3`

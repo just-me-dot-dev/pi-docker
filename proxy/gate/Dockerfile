@@ -3,11 +3,11 @@
 # Egress proxies for pi-docker levels 2 and 3: mitmproxy with the pi-gate
 # addon. It decrypts the agent's traffic with a CA that exists only for one
 # session, pins provider hosts to your own credentials, masks secrets and
-# personal data and, at level 3, asks you about web hosts. The wrapper starts
-# one per session.
+# personal data, makes the web read-only and, at level 3, scans pages for
+# prompt injections. The wrapper starts one per session.
 #
 # Two targets:
-#   gate   level 2 and the approver, without the classifier
+#   gate   level 2, without the classifier
 #   guard  level 3: gate plus pi-guard's classifier and its model
 
 # uv binaries, pinned by digest

@@ -72,13 +72,14 @@ def test_parse_providers() -> None:
 	assert provider.auth_hosts == ("platform.claude.com",)
 
 
-def test_unknown_host_is_blocked_at_connect(gate: Gate) -> None:
+def test_unknown_host_may_connect(gate: Gate) -> None:
 	"""
-	A tunnel to a host that is not allowed is refused.
+	A tunnel to a host that is not allowed opens, because the request
+	decides: reading is fine, sending is not.
 	"""
 	flow: http.HTTPFlow = request("pastebin.com")
 	gate.http_connect(flow)
-	assert blocked(flow)
+	assert flow.response is None
 
 
 def test_other_port_is_blocked(gate: Gate) -> None:
@@ -89,6 +90,92 @@ def test_other_port_is_blocked(gate: Gate) -> None:
 	flow.request.port = 8443
 	gate.http_connect(flow)
 	assert blocked(flow)
+
+
+def get(host: str, path: str = "/", **headers: str) -> http.HTTPFlow:
+	"""
+	This function builds a GET flow to host over HTTPS.
+	"""
+	flow: http.HTTPFlow = request(host, path, **headers)
+	flow.request.method = "GET"
+	return flow
+
+
+def test_reading_any_host_is_allowed(gate: Gate) -> None:
+	"""
+	A GET to a host that is not on any list passes.
+	"""
+	flow: http.HTTPFlow = get("docs.python.org", "/3/library/json.html")
+	asyncio.run(gate.request(flow))
+	assert flow.response is None
+
+
+def test_writing_to_a_web_host_is_blocked_with_a_hint(gate: Gate) -> None:
+	"""
+	A POST to a host that is not allowed is refused, and the answer holds the
+	command the user needs.
+	"""
+	flow: http.HTTPFlow = request("pastebin.com", "/api/new", b"data")
+	asyncio.run(gate.request(flow))
+	assert blocked(flow)
+	assert b"pi-docker -c --allow pastebin.com" in flow.response.content
+
+
+@pytest.mark.parametrize("method", ["PUT", "PATCH", "DELETE"])
+def test_other_writing_methods_are_blocked(gate: Gate, method: str) -> None:
+	"""
+	Every method except GET and HEAD counts as sending.
+	"""
+	flow: http.HTTPFlow = request("api.example.org", "/x")
+	flow.request.method = method
+	asyncio.run(gate.request(flow))
+	assert blocked(flow)
+
+
+def test_get_with_a_body_is_blocked(gate: Gate) -> None:
+	"""
+	A GET that carries a body is a POST in disguise.
+	"""
+	flow: http.HTTPFlow = get("docs.python.org")
+	flow.request.content = b"data"
+	asyncio.run(gate.request(flow))
+	assert blocked(flow)
+
+
+def test_websocket_to_a_web_host_is_blocked(gate: Gate) -> None:
+	"""
+	A WebSocket upgrade to a host that is not allowed is refused.
+	"""
+	flow: http.HTTPFlow = get("docs.python.org", upgrade="websocket")
+	asyncio.run(gate.request(flow))
+	assert blocked(flow)
+
+
+def test_long_url_is_blocked(gate: Gate) -> None:
+	"""
+	A very long URL could carry data out and is refused.
+	"""
+	flow: http.HTTPFlow = get("docs.python.org", "/?q=" + "a" * 2000)
+	asyncio.run(gate.request(flow))
+	assert blocked(flow)
+
+
+def test_allowed_host_may_receive_data(gate: Gate) -> None:
+	"""
+	A host given with --allow takes POST requests.
+	"""
+	flow: http.HTTPFlow = request("example.com", "/v1/items", b"{}")
+	asyncio.run(gate.request(flow))
+	assert flow.response is None
+
+
+def test_secret_in_a_read_is_masked(gate: Gate) -> None:
+	"""
+	A secret in the query of a GET leaves the proxy masked.
+	"""
+	flow: http.HTTPFlow = get("docs.python.org", f"/?q={SECRET}")
+	asyncio.run(gate.request(flow))
+	assert SECRET not in flow.request.path
 
 
 def test_own_credential_passes(gate: Gate) -> None:

@@ -18,10 +18,9 @@ DLP="${PI_DOCKER_DLP:-keys pii network}"
 GUARD="${PI_DOCKER_GUARD:-1}"
 GUARD_THRESHOLD="${PI_DOCKER_GUARD_THRESHOLD:-0.92}"
 LOG_DIR="${PI_DOCKER_LOG_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/pi-docker/logs}"
-RUNTIME_DIR="${PI_DOCKER_RUNTIME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/pi-docker/run}"
-CONFIG_DIR="${PI_DOCKER_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/pi-docker}"
 PROVIDERS="${PI_DOCKER_PROVIDERS:-anthropic}"
 ALLOW="${PI_DOCKER_ALLOW:-}"
+TRUST="${PI_DOCKER_TRUST:-}"
 STATE_DIR="${PI_DOCKER_HOME:-$HOME/.pi-docker}"
 MEMORY="${PI_DOCKER_MEMORY:-4g}"
 PIDS="${PI_DOCKER_PIDS:-1024}"
@@ -52,16 +51,16 @@ is passed to pi unchanged.
 
 Wrapper options:
   --build [args]     Build the images, passing [args] to "docker build"
-  --level N          Network level: 2 = only the model provider, with your
-                     own credentials, secrets masked (default);
-                     3 = level 2 plus the web after your approval,
-                     checked by pi-guard;
+  --level N          Network level: 2 = the web is read-only, only your model
+                     provider and --allow hosts take data, secrets are
+                     masked (default);
+                     3 = level 2 plus pi-guard reading every page;
                      1 = only the model provider, nothing decrypted;
                      0 = open network as in pi-docker v0.2
-  --approve          Answer web requests of all sessions (run it in a
-                     second terminal)
   --open-network     Same as --level 0
-  --allow HOST       Also allow HOST through the proxy (repeatable)
+  --allow HOST       Let pi send data to HOST, not only read it (repeatable)
+  --trust HOST       Level 3: do not scan pages of HOST with pi-guard
+                     (repeatable)
   --login            Publish the OAuth callback ports for this run; the run
                      uses an open network, because the browser must reach pi
   --shell            Start bash in the container instead of pi
@@ -73,8 +72,7 @@ Wrapper options:
 Environment:
   PI_DOCKER_IMAGE    Image tag (default: pi-docker:latest)
   PI_DOCKER_PROXY_IMAGE  Level 1 proxy image (default: pi-docker-proxy:latest)
-  PI_DOCKER_GATE_IMAGE   Level 2 proxy and approver image
-                     (default: pi-docker-gate:latest)
+  PI_DOCKER_GATE_IMAGE   Level 2 proxy image (default: pi-docker-gate:latest)
   PI_DOCKER_GUARD_IMAGE  Level 3 proxy image with pi-guard
                      (default: pi-docker-guard:latest)
   PI_DOCKER_LEVEL    Network level (default: 2)
@@ -82,13 +80,13 @@ Environment:
                      (default: all three)
   PI_DOCKER_LOG_DIR  Where levels 2 and 3 write their decision logs
                      (default: ~/.local/state/pi-docker/logs)
-  PI_DOCKER_CONFIG_DIR  Web rules of level 3 (default: ~/.config/pi-docker)
   PI_DOCKER_GUARD    1 = scan web content with pi-guard at level 3
                      (default), 0 = off and do not build its image
   PI_DOCKER_GUARD_THRESHOLD  Score from which pi-guard flags (default: 0.92)
   PI_DOCKER_PROVIDERS  Model providers to allow, from proxy/providers.txt
                      (default: anthropic)
-  PI_DOCKER_ALLOW    More hosts to allow, separated by spaces
+  PI_DOCKER_ALLOW    Hosts pi may send data to, separated by spaces
+  PI_DOCKER_TRUST    Hosts pi-guard skips, separated by spaces
   PI_DOCKER_HOME     Host directory mounted as ~/.pi (default: ~/.pi-docker)
   PI_DOCKER_ENGINE   docker or podman (default: auto-detect)
   PI_DOCKER_USER     Value for --user, overrides the auto-detection
@@ -267,10 +265,8 @@ start_proxy() {
 	SESSION="$(random_id)"
 	SESSION_NET="pi-docker-$SESSION"
 	PROXY="pi-docker-proxy-$SESSION"
-	mkdir -p "$RUNTIME_DIR"
-	chmod 700 "$RUNTIME_DIR"
-	RUN_DIR="$(cd "$RUNTIME_DIR" && pwd -P)/$SESSION"
-	mkdir -m 700 "$RUN_DIR"
+	RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/pi-docker.XXXXXX")"
+	RUN_DIR="$(cd "$RUN_DIR" && pwd -P)"
 	trap stop_proxy EXIT
 
 	# Create the networks and the proxy of the level, then join it to the
@@ -313,7 +309,7 @@ create_gate() {
 	# is created for this session only and its key never leaves the proxy.
 	local args=() name auth image="$GATE_IMAGE" guard_dir="" memory=512m
 	while IFS= read -r arg; do args+=("$arg"); done < <(proxy_base_args)
-	mkdir -p "$RUN_DIR/ca" "$RUN_DIR/approvals" "$LOG_DIR" "$CONFIG_DIR/projects"
+	mkdir -p "$RUN_DIR/ca" "$LOG_DIR"
 	LOG_FILE="$(date +%Y%m%d-%H%M%S)-$SESSION.jsonl"
 
 	# Level 3 with pi-guard runs the larger image; the classifier needs
@@ -337,8 +333,6 @@ create_gate() {
 		${USER_ARGS[@]+"${USER_ARGS[@]}"} \
 		--tmpfs "/tmp:rw,nosuid,nodev,size=64m" \
 		--mount "$(bind_mount "$RUN_DIR/ca" /run/pi-gate/ca)" \
-		--mount "$(bind_mount "$RUN_DIR/approvals" /run/pi-gate/approvals)" \
-		--mount "$(bind_mount "$CONFIG_DIR" /etc/pi-gate/rules ro)" \
 		--mount "$(bind_mount "$LOG_DIR" /var/log/pi-gate)" \
 		--mount "$(bind_mount "$(repo_dir)/proxy/providers.txt" /etc/pi-gate/providers.txt ro)" \
 		--env "PI_GATE_LEVEL=$LEVEL" \
@@ -347,9 +341,8 @@ create_gate() {
 		--env "PI_GATE_DLP=$DLP" \
 		--env "PI_GATE_CREDENTIAL_ENVS=$PASSED_ENVS" \
 		--env "PI_GATE_LOG=/var/log/pi-gate/$LOG_FILE" \
-		--env "PI_GATE_PROJECT=$CWD" \
+		--env "PI_GATE_TRUST=$TRUST" \
 		--env "TZ=$(host_tz)" \
-		--env "PI_GATE_PROJECT_RULES=projects/$(project_key "$CWD").txt" \
 		--env "PI_GATE_GUARD_DIR=$guard_dir" \
 		--env "PI_GATE_GUARD_THRESHOLD=$GUARD_THRESHOLD" \
 		"$image" >/dev/null
@@ -369,8 +362,8 @@ wait_for_ca() {
 }
 
 host_tz() {
-	# Print the host's UTC offset as a POSIX TZ value, so the proxy and the
-	# approver show local times without time zone data (+0100 -> UTC-01:00)
+	# Print the host's UTC offset as a POSIX TZ value, so the proxy logs local
+	# times without time zone data (+0100 -> UTC-01:00)
 	local offset sign
 	offset="$(date +%z)"
 	case "$offset" in -*) sign="+" ;; *) sign="-" ;; esac
@@ -380,35 +373,6 @@ host_tz() {
 guard_enabled() {
 	# Succeed when this session runs pi-guard: level 3 and not turned off
 	[ "$LEVEL" -ge 3 ] && [ "$GUARD" = 1 ]
-}
-
-project_key() {
-	# Print the file name of a project's web rules: its path, flattened
-	printf '%s' "$1" | sed 's|^/||; s|[^A-Za-z0-9._-]|_|g'
-}
-
-run_approver() {
-	# Run the approver in a container without network. It sees only the
-	# session folders, the web rules and the logs, never a project.
-	mkdir -p "$RUNTIME_DIR" "$CONFIG_DIR/projects" "$LOG_DIR"
-	chmod 700 "$RUNTIME_DIR"
-	"$ENGINE" image inspect "$GATE_IMAGE" >/dev/null 2>&1 ||
-		die "image $GATE_IMAGE not found; build it with: pi-docker --build"
-	[ -t 0 ] && [ -t 1 ] || die "--approve needs a terminal"
-	exec "$ENGINE" run --rm --interactive --tty \
-		--network none \
-		--cap-drop ALL \
-		--security-opt no-new-privileges \
-		--read-only \
-		--memory 256m \
-		${USER_ARGS[@]+"${USER_ARGS[@]}"} \
-		--mount "$(bind_mount "$(cd "$RUNTIME_DIR" && pwd -P)" /run/pi-docker)" \
-		--mount "$(bind_mount "$CONFIG_DIR" /etc/pi-gate/rules)" \
-		--mount "$(bind_mount "$LOG_DIR" /var/log/pi-gate ro)" \
-		--env TERM \
-		--env "TZ=$(host_tz)" \
-		--entrypoint python \
-		"$GATE_IMAGE" -m pi_gate.approver
 }
 
 # shellcheck disable=SC2329 # Invoked by the exit trap
@@ -460,7 +424,6 @@ SHELL_MODE=0
 UNSAFE_GIT=0
 EXTRA_ARGS=()
 PASSED_ENVS=""
-APPROVE=0
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--build)
@@ -469,7 +432,6 @@ while [ $# -gt 0 ]; do
 		;;
 	--login) LOGIN=1 ;;
 	--open-network) LEVEL=0 ;;
-	--approve) APPROVE=1 ;;
 	--level)
 		[ $# -ge 2 ] || die "--level needs a number"
 		LEVEL="$2"
@@ -478,6 +440,11 @@ while [ $# -gt 0 ]; do
 	--allow)
 		[ $# -ge 2 ] || die "--allow needs a host"
 		ALLOW="$ALLOW $2"
+		shift
+		;;
+	--trust)
+		[ $# -ge 2 ] || die "--trust needs a host"
+		TRUST="$TRUST $2"
 		shift
 		;;
 	--shell) SHELL_MODE=1 ;;
@@ -521,7 +488,7 @@ case "$LEVEL" in
 0 | 1 | 2 | 3) ;;
 *) die "unknown level: $LEVEL (use 0, 1, 2 or 3)" ;;
 esac
-for host in $ALLOW; do
+for host in $ALLOW $TRUST; do
 	valid_host "$host" || die "invalid host: $host"
 done
 provider_hosts >/dev/null
@@ -549,9 +516,6 @@ elif ! is_windows_shell; then
 	TMPFS_GID="$(id -g)"
 	USER_ARGS=(--user "$TMPFS_UID:$TMPFS_GID")
 fi
-
-# The approver needs no project and no agent
-[ "$APPROVE" -eq 0 ] || run_approver
 
 # Check the images and the working directory
 "$ENGINE" image inspect "$IMAGE" >/dev/null 2>&1 ||
