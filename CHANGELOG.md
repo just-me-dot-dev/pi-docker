@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.10.9
+
+- add a security policy: report problems through private GitHub security
+  advisories
+- correct the README and the threat model where they promised more than
+  pi-docker does: reads carry limited data, DNS is checked for Docker only,
+  the PowerShell wrapper has no network levels, own credentials and token
+  refreshes are not masked
+- use documentation addresses instead of real private ones in examples and
+  tests
+
 ## v0.10.8
 
 - security: lock pi's whole dependency tree with hashes in `npm/` and

