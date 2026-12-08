@@ -47,6 +47,18 @@ def parse_providers(text: str) -> dict[str, Provider]:
 	return providers
 
 
+def parse_size(text: str) -> int:
+	"""
+	This function turns a size such as 512k, 2m or 4096 into bytes.
+	"""
+	# Split an optional unit from the number
+	text = text.strip().lower()
+	units: dict[str, int] = {"k": 1024, "m": 1024 * 1024}
+	if text and text[-1] in units:
+		return int(text[:-1]) * units[text[-1]]
+	return int(text)
+
+
 @dataclass(frozen=True)
 class Config:
 	"""
@@ -65,6 +77,8 @@ class Config:
 	allow_file_hint: str
 	trust_hosts: frozenset[str]
 	max_url: int
+	max_headers: int
+	web_budget: int
 	guard_dir: Path | None
 	guard_threshold: float
 
@@ -111,6 +125,8 @@ class Config:
 				h.lower() for h in env.get("PI_GATE_TRUST", "").split()
 			),
 			max_url=int(env.get("PI_GATE_MAX_URL", "1024")),
+			max_headers=int(env.get("PI_GATE_MAX_HEADERS", "4096")),
+			web_budget=parse_size(env.get("PI_GATE_WEB_BUDGET", "512k")),
 			guard_dir=Path(guard) if guard and Path(guard).is_dir() else None,
 			guard_threshold=float(env.get("PI_GATE_GUARD_THRESHOLD", "0.92")),
 		)
