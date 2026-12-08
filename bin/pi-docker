@@ -10,6 +10,30 @@ set -euo pipefail
 
 # Settings, overridable from the environment
 IMAGE="${PI_DOCKER_IMAGE:-pi-docker:latest}"
+PROXY_IMAGE="${PI_DOCKER_PROXY_IMAGE:-pi-docker-proxy:latest}"
+GATE_IMAGE="${PI_DOCKER_GATE_IMAGE:-pi-docker-gate:latest}"
+GUARD_IMAGE="${PI_DOCKER_GUARD_IMAGE:-pi-docker-guard:latest}"
+LEVEL="${PI_DOCKER_LEVEL:-2}"
+DLP="${PI_DOCKER_DLP:-keys pii network}"
+GUARD="${PI_DOCKER_GUARD:-1}"
+GUARD_THRESHOLD="${PI_DOCKER_GUARD_THRESHOLD:-0.92}"
+LOG_DIR="${PI_DOCKER_LOG_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/pi-docker/logs}"
+PROVIDERS="${PI_DOCKER_PROVIDERS:-anthropic}"
+ALLOW="${PI_DOCKER_ALLOW:-}"
+CONFIG_DIR="${PI_DOCKER_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/pi-docker}"
+ALLOW_FILE="$CONFIG_DIR/allow.txt"
+TILDE='~'
+ALLOW_FILE_SHORT="${ALLOW_FILE/#"$HOME"/$TILDE}"
+
+# Colours only on a terminal, decided once because command substitutions
+# have a pipe as stdout
+COLOR_OUT=0
+COLOR_ERR=0
+if [ -z "${NO_COLOR:-}" ]; then
+	if [ -t 1 ]; then COLOR_OUT=1; fi
+	if [ -t 2 ]; then COLOR_ERR=1; fi
+fi
+TRUST="${PI_DOCKER_TRUST:-}"
 STATE_DIR="${PI_DOCKER_HOME:-$HOME/.pi-docker}"
 MEMORY="${PI_DOCKER_MEMORY:-4g}"
 PIDS="${PI_DOCKER_PIDS:-1024}"
@@ -24,6 +48,12 @@ IMAGE_GID="1000"
 # Anthropic 53692). Providers with a random port fall back to pasting the URL.
 OAUTH_PORTS="1455 1456 53692"
 
+# Egress proxy: the shared network it uses to reach the internet, its name in
+# the session network and its port
+EGRESS_NET="pi-docker-egress"
+PROXY_ALIAS="pi-proxy"
+PROXY_PORT="8888"
+
 usage() {
 	cat <<'EOF'
 Usage: pi-docker [wrapper options] [--] [pi arguments]
@@ -33,16 +63,49 @@ Wrapper options must come first. Everything after them, or after "--",
 is passed to pi unchanged.
 
 Wrapper options:
-  --build [args]     Build the image, passing [args] to "docker build"
-  --login            Publish the OAuth callback ports for this run
+  --build [args]     Build the images, passing [args] to "docker build"
+  --level N          Network level: 2 = the web is read-only, only your model
+                     provider and --allow hosts take data, secrets are
+                     masked (default);
+                     3 = level 2 plus pi-guard reading every page;
+                     1 = only the model provider, nothing decrypted;
+                     0 = open network as in pi-docker v0.2
+  --open-network     Same as --level 0
+  --allow HOST       Let pi send data to HOST, not only read it (repeatable)
+  --save             Also write the --allow hosts to the allow file
+  --list             Show the hosts pi may send data to, then exit
+  --trust HOST       Level 3: do not scan pages of HOST with pi-guard
+                     (repeatable)
+  --login            Publish the OAuth callback ports for this run; the run
+                     uses an open network, because the browser must reach pi
   --shell            Start bash in the container instead of pi
   --mount-ro PATH    Mount PATH read-only at the same path (repeatable)
+  --mount-rw PATH    Mount PATH read-write at the same path (repeatable)
+                     (paths that are always mounted go in
+                     ~/.config/pi-docker/mounts.txt, "ro" or "rw" first)
   --env NAME         Pass the host variable NAME into the container (repeatable)
   --unsafe-git       Do not mount .git/hooks and .git/config read-only
   --help             Show this help
 
 Environment:
   PI_DOCKER_IMAGE    Image tag (default: pi-docker:latest)
+  PI_DOCKER_PROXY_IMAGE  Level 1 proxy image (default: pi-docker-proxy:latest)
+  PI_DOCKER_GATE_IMAGE   Level 2 proxy image (default: pi-docker-gate:latest)
+  PI_DOCKER_GUARD_IMAGE  Level 3 proxy image with pi-guard
+                     (default: pi-docker-guard:latest)
+  PI_DOCKER_LEVEL    Network level (default: 2)
+  PI_DOCKER_DLP      What level 2 masks: keys, pii, network
+                     (default: all three)
+  PI_DOCKER_LOG_DIR  Where levels 2 and 3 write their decision logs
+                     (default: ~/.local/state/pi-docker/logs)
+  PI_DOCKER_GUARD    1 = scan web content with pi-guard at level 3
+                     (default), 0 = off and do not build its image
+  PI_DOCKER_GUARD_THRESHOLD  Score from which pi-guard flags (default: 0.92)
+  PI_DOCKER_PROVIDERS  Model providers to allow, from proxy/providers.txt
+                     (default: anthropic)
+  PI_DOCKER_ALLOW    Hosts pi may send data to, separated by spaces
+  PI_DOCKER_CONFIG_DIR  Folder of the allow file (default: ~/.config/pi-docker)
+  PI_DOCKER_TRUST    Hosts pi-guard skips, separated by spaces
   PI_DOCKER_HOME     Host directory mounted as ~/.pi (default: ~/.pi-docker)
   PI_DOCKER_ENGINE   docker or podman (default: auto-detect)
   PI_DOCKER_USER     Value for --user, overrides the auto-detection
@@ -50,9 +113,13 @@ Environment:
   PI_DOCKER_PIDS     Process limit (default: 1024)
   PI_DOCKER_CPUS     CPU limit (default: none)
 
+The allow file, ~/.config/pi-docker/allow.txt, holds one host per line. At
+levels 2 and 3, changes apply to running sessions at once.
+
 Examples:
   pi-docker --build
   pi-docker --login -- auth login anthropic
+  PI_DOCKER_PROVIDERS="anthropic openrouter" pi-docker
   pi-docker -c
   pi-docker -- --help
 EOF
@@ -140,11 +207,384 @@ check_workspace() {
 }
 
 build_image() {
-	# Build the image from the repository Dockerfile
+	# Build the agent image and the proxy image from the repository
 	local dir
 	dir="$(repo_dir)"
 	[ -f "$dir/Dockerfile" ] || die "Dockerfile not found in $dir"
-	exec "$ENGINE" build --tag "$IMAGE" "$@" "$(host_path "$dir")"
+	"$ENGINE" build --tag "$IMAGE" "$@" "$(host_path "$dir")"
+	"$ENGINE" build --tag "$PROXY_IMAGE" "$@" "$(host_path "$dir/proxy/tinyproxy")"
+	"$ENGINE" build --target gate --tag "$GATE_IMAGE" "$@" "$(host_path "$dir/proxy/gate")"
+	if [ "$GUARD" = 1 ]; then
+		"$ENGINE" build --target guard --tag "$GUARD_IMAGE" "$@" "$(host_path "$dir/proxy/gate")"
+	fi
+	exit 0
+}
+
+refuse_rw_mount() {
+	# Refuse writable mounts that would hand the agent your home folder, your
+	# pi configuration or git metadata that runs code on the host
+	local path="$1"
+	case "$path" in
+	/ | "$HOME" | "$HOME"/.pi | "$HOME"/.pi/* | "$HOME"/.pi-docker | "$HOME"/.pi-docker/* | \
+		"$HOME"/.ssh | "$HOME"/.ssh/* | "$HOME"/.config/pi-docker | "$HOME"/.config/pi-docker/* | \
+		*/.git | */.git/*)
+		die "refusing a writable mount of $path: the agent could use it to run code on your host"
+		;;
+	esac
+}
+
+add_mount() {
+	# Mount a file or folder at the same path in the container: read-only,
+	# or read-write when the second argument is "rw"
+	local path mode="${2:-ro}"
+	if [ "$1" = / ]; then
+		path=/
+	else
+		path="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"
+	fi
+	if [ "$mode" = rw ]; then
+		refuse_rw_mount "$path"
+		EXTRA_ARGS+=(--mount "$(bind_mount "$path" "$(container_path "$path")")")
+	else
+		EXTRA_ARGS+=(--mount "$(bind_mount "$path" "$(container_path "$path")" ro)")
+	fi
+}
+
+add_config_mounts() {
+	# Mount every path of the mounts file. A line is an optional "ro" or "rw"
+	# and a path; ~ is your home folder and {project} the name of the current
+	# folder. Comments and missing paths are skipped, the latter with a note.
+	local file="$CONFIG_DIR/mounts.txt" line mode path project
+	[ -f "$file" ] || return 0
+	project="$(basename "$CWD")"
+	while IFS= read -r line; do
+		line="$(printf '%s' "${line%%#*}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+		[ -n "$line" ] || continue
+
+		# Split the mode from the path
+		mode=ro
+		case "$line" in
+		"ro "*) line="${line#ro }" ;;
+		"rw "*) mode=rw; line="${line#rw }" ;;
+		esac
+		line="$(printf '%s' "$line" | sed 's/^[[:space:]]*//')"
+
+		# Expand ~ and {project}
+		case "$line" in
+		"$TILDE") path="$HOME" ;;
+		"$TILDE"/*) path="$HOME/${line#"$TILDE"/}" ;;
+		*) path="$line" ;;
+		esac
+		path="${path//\{project\}/$project}"
+		if [ -e "$path" ]; then
+			add_mount "$path" "$mode"
+		else
+			printf 'pi-docker: mounts.txt: no such path, skipped: %s\n' "$path" >&2
+		fi
+	done <"$file"
+}
+
+valid_host() {
+	# Succeed when $1 is a plain host name or IPv4 address
+	case "$1" in
+	"" | .* | *. | *..* | *[!A-Za-z0-9.-]*) return 1 ;;
+	*) return 0 ;;
+	esac
+}
+
+provider_hosts() {
+	# Print the hosts of every provider in $PROVIDERS, one per line. Hosts
+	# keep their "auth:" mark, so callers can tell login hosts apart.
+	local file name line found
+	file="$(repo_dir)/proxy/providers.txt"
+	[ -f "$file" ] || die "provider list not found: $file"
+	for name in $PROVIDERS; do
+		found=0
+		while read -r line; do
+			case "$line" in "" | \#*) continue ;; esac
+			# shellcheck disable=SC2086 # Split the line into its fields
+			set -- $line
+			[ "$1" = "$name" ] || continue
+			shift
+			printf '%s\n' "$@"
+			found=1
+		done <"$file"
+		[ "$found" -eq 1 ] || die "unknown provider: $name (see proxy/providers.txt)"
+	done
+}
+
+file_hosts() {
+	# Print the hosts of the allow file, one per line
+	[ -f "$ALLOW_FILE" ] || return 0
+	sed 's/#.*//' "$ALLOW_FILE" | awk 'NF { print tolower($1) }'
+}
+
+allowed_hosts() {
+	# Print every host the level 1 proxy lets through, without marks, one per
+	# line
+	local host
+	{
+		provider_hosts
+		for host in $ALLOW; do printf '%s\n' "$host"; done
+		file_hosts
+	} | sed 's/^auth://' | sort -u
+}
+
+ensure_allow_file() {
+	# Create the allow file with a short explanation, so the proxy can mount
+	# its folder and you find the file
+	mkdir -p "$CONFIG_DIR"
+	[ -f "$ALLOW_FILE" ] || cat >"$ALLOW_FILE" <<'HEADER'
+# Hosts pi may send data to (POST, PUT, ...), one per line. Reading the web
+# needs no entry. At levels 2 and 3, changes apply at once, no restart.
+# Example:
+# api.example.com
+HEADER
+}
+
+save_hosts() {
+	# Add the hosts given with --allow to the allow file, once each
+	local host
+	ensure_allow_file
+	for host in $ALLOW_FLAGS; do
+		host="$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')"
+		if file_hosts | grep -qxF "$host"; then
+			printf '%s %s is already in the allow file\n' "$(paint 2 2 "i")" "$(paint 2 "32;1" "$host")" >&2
+		else
+			printf '%s\n' "$host" >>"$ALLOW_FILE"
+			printf '%s saved %s to %s\n' "$(paint 2 32 "✓")" "$(paint 2 "32;1" "$host")" "$ALLOW_FILE_SHORT" >&2
+		fi
+	done
+}
+
+paint() {
+	# Print $3 in the ANSI style $2 when stream $1 (1 or 2) is a terminal
+	# and NO_COLOR is not set, and plain otherwise
+	local on="$COLOR_OUT"
+	[ "$1" != 2 ] || on="$COLOR_ERR"
+	if [ "$on" = 1 ]; then
+		printf '\033[%sm%s\033[0m' "$2" "$3"
+	else
+		printf '%s' "$3"
+	fi
+}
+
+list_group() {
+	# Print one group of the host list: a heading, a note in grey, and the
+	# hosts from stdin in a colour, or "none"
+	local heading="$1" note="$2" colour="$3" host found=0
+	printf '%s' "$(paint 1 1 "$heading")"
+	[ -z "$note" ] || printf ' %s' "$(paint 1 2 "$note")"
+	printf '\n'
+	while IFS= read -r host; do
+		[ -n "$host" ] || continue
+		printf '  %s %s\n' "$(paint 1 "$colour" "●")" "$(paint 1 "$colour;1" "$host")"
+		found=1
+	done
+	[ "$found" -eq 1 ] || printf '  %s\n' "$(paint 1 2 "none")"
+}
+
+list_hosts() {
+	# Show every host pi may reach for sending data, and where it comes from
+	local host
+	provider_hosts | sed 's/^auth://' | list_group "model provider" "($PROVIDERS)" 36
+	printf '\n'
+	file_hosts | list_group "allow file" "$ALLOW_FILE_SHORT" 32
+	printf '\n'
+	for host in $ALLOW; do printf '%s\n' "$host"; done |
+		list_group "this session" "(--allow, PI_DOCKER_ALLOW)" 33
+	printf '\n%s\n' "$(paint 1 2 "Everything else can only be read.")"
+}
+
+# shellcheck disable=SC2329 # Invoked by the exit trap
+warn_unused_hosts() {
+	# After a level 2 or 3 session, name the hosts given with --allow that
+	# pi never contacted, which is how a typo shows up
+	local host unused="" log="$LOG_DIR/${LOG_FILE:-}"
+	[ -n "${LOG_FILE:-}" ] && [ -f "$log" ] || return 0
+	for host in $ALLOW; do
+		host="$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')"
+		grep -qF "\"host\": \"$host\"" "$log" || unused="$unused $host"
+	done
+	[ -z "$unused" ] && return 0
+	printf '%s %s%s\n' "$(paint 2 33 "!")" "allowed but never used:" "$(paint 2 "33;1" "$unused")" >&2
+}
+
+write_tinyproxy_allow() {
+	# Write the tinyproxy allow file: one anchored regex per host
+	local host
+	allowed_hosts | while read -r host; do
+		printf '^%s$\n' "$(printf '%s' "$host" | sed 's/\./\\./g')"
+	done >"$1"
+}
+
+random_id() {
+	# Print eight random hex characters
+	od -An -N4 -tx1 /dev/urandom | tr -d ' \n'
+}
+
+ensure_egress_network() {
+	# Create the shared network the proxies use to reach the internet. Two
+	# sessions may race here, so a failed create is checked once more.
+	"$ENGINE" network inspect "$EGRESS_NET" >/dev/null 2>&1 && return 0
+	"$ENGINE" network create --label pi-docker.egress=1 "$EGRESS_NET" >/dev/null 2>&1 ||
+		"$ENGINE" network inspect "$EGRESS_NET" >/dev/null 2>&1 ||
+		die "could not create the network $EGRESS_NET"
+}
+
+start_proxy() {
+	# Start the egress proxy of this session. pi gets an internal network
+	# without a route outside; the proxy is the only member that also sits in
+	# the egress network.
+	SESSION="$(random_id)"
+	SESSION_NET="pi-docker-$SESSION"
+	PROXY="pi-docker-proxy-$SESSION"
+	RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/pi-docker.XXXXXX")"
+	RUN_DIR="$(cd "$RUN_DIR" && pwd -P)"
+	# Clean up on exit and also when a signal or a closed pipe ends the wrapper
+	trap stop_proxy EXIT
+	trap 'exit 130' INT TERM HUP PIPE
+
+	# Create the networks and the proxy of the level, then join it to the
+	# session network
+	ensure_egress_network
+	"$ENGINE" network create --internal --label "pi-docker.session=$SESSION" \
+		"$SESSION_NET" >/dev/null
+	if [ "$LEVEL" -eq 1 ]; then
+		create_tinyproxy
+	else
+		create_gate
+	fi
+	"$ENGINE" network connect --alias "$PROXY_ALIAS" "$SESSION_NET" "$PROXY"
+	"$ENGINE" start "$PROXY" >/dev/null
+	[ "$LEVEL" -eq 1 ] || wait_for_ca
+}
+
+proxy_base_args() {
+	# Print the hardening arguments every proxy container gets, one per line
+	printf '%s\n' --name "$PROXY" --label "pi-docker.session=$SESSION" \
+		--network "$EGRESS_NET" --cap-drop ALL --security-opt no-new-privileges \
+		--read-only --pids-limit 128
+}
+
+create_tinyproxy() {
+	# Create the level 1 proxy: tinyproxy with the allow list, nothing is
+	# decrypted
+	local args=()
+	while IFS= read -r arg; do args+=("$arg"); done < <(proxy_base_args)
+	write_tinyproxy_allow "$RUN_DIR/allow"
+	chmod 755 "$RUN_DIR"
+	chmod 644 "$RUN_DIR/allow"
+	"$ENGINE" create "${args[@]}" --memory 256m \
+		--mount "$(bind_mount "$RUN_DIR" /etc/pi-docker ro)" \
+		"$PROXY_IMAGE" >/dev/null
+}
+
+create_gate() {
+	# Create the level 2 or 3 proxy: mitmproxy with the pi-gate addon. Its CA
+	# is created for this session only and its key never leaves the proxy.
+	local args=() name auth image="$GATE_IMAGE" guard_dir="" memory=512m
+	while IFS= read -r arg; do args+=("$arg"); done < <(proxy_base_args)
+	ensure_allow_file
+	mkdir -p "$RUN_DIR/ca" "$LOG_DIR"
+	LOG_FILE="$(date +%Y%m%d-%H%M%S)-$SESSION.jsonl"
+
+	# Level 3 with pi-guard runs the larger image; the classifier needs
+	# memory for its model
+	if guard_enabled; then
+		image="$GUARD_IMAGE"
+		guard_dir=/opt/pi-gate/model
+		memory=2g
+	fi
+
+	# Your login, read once at the start to learn your own credentials
+	auth="$STATE_DIR/agent/auth.json"
+	if [ -f "$auth" ]; then
+		args+=(--mount "$(bind_mount "$auth" /etc/pi-gate/auth.json ro)")
+	fi
+
+	# Variables passed with --env are your credentials too
+	for name in $PASSED_ENVS; do args+=(--env "$name"); done
+
+	"$ENGINE" create "${args[@]}" --memory "$memory" \
+		${USER_ARGS[@]+"${USER_ARGS[@]}"} \
+		--tmpfs "/tmp:rw,nosuid,nodev,size=64m" \
+		--mount "$(bind_mount "$RUN_DIR/ca" /run/pi-gate/ca)" \
+		--mount "$(bind_mount "$CONFIG_DIR" /etc/pi-gate/allow ro)" \
+		--mount "$(bind_mount "$LOG_DIR" /var/log/pi-gate)" \
+		--mount "$(bind_mount "$(repo_dir)/proxy/providers.txt" /etc/pi-gate/providers.txt ro)" \
+		--env "PI_GATE_LEVEL=$LEVEL" \
+		--env "PI_GATE_PROVIDERS=$PROVIDERS" \
+		--env "PI_GATE_ALLOW=$ALLOW" \
+		--env "PI_GATE_ALLOW_FILE_HINT=$ALLOW_FILE_SHORT" \
+		--env "PI_GATE_DLP=$DLP" \
+		--env "PI_GATE_CREDENTIAL_ENVS=$PASSED_ENVS" \
+		--env "PI_GATE_LOG=/var/log/pi-gate/$LOG_FILE" \
+		--env "PI_GATE_TRUST=$TRUST" \
+		--env "TZ=$(host_tz)" \
+		--env "PI_GATE_GUARD_DIR=$guard_dir" \
+		--env "PI_GATE_GUARD_THRESHOLD=$GUARD_THRESHOLD" \
+		"$image" >/dev/null
+}
+
+wait_for_ca() {
+	# Wait until the gate has written its CA certificate
+	local tries=0
+	while [ ! -s "$RUN_DIR/ca/mitmproxy-ca-cert.pem" ]; do
+		tries=$((tries + 1))
+		if [ "$tries" -gt 100 ] || [ "$("$ENGINE" inspect -f '{{.State.Running}}' "$PROXY")" != true ]; then
+			"$ENGINE" logs "$PROXY" >&2 || true
+			die "the level $LEVEL proxy did not start"
+		fi
+		sleep 0.1
+	done
+}
+
+host_tz() {
+	# Print the host's UTC offset as a POSIX TZ value, so the proxy logs local
+	# times without time zone data (+0100 -> UTC-01:00)
+	local offset sign
+	offset="$(date +%z)"
+	case "$offset" in -*) sign="+" ;; *) sign="-" ;; esac
+	printf 'UTC%s%s:%s' "$sign" "${offset:1:2}" "${offset:3:2}"
+}
+
+guard_enabled() {
+	# Succeed when this session runs pi-guard: level 3 and not turned off
+	[ "$LEVEL" -ge 3 ] && [ "$GUARD" = 1 ]
+}
+
+# shellcheck disable=SC2329 # Invoked by the exit trap
+stop_proxy() {
+	# Remove the proxy, the session network and the run directory
+	[ -n "${SESSION:-}" ] || return 0
+	[ "$LEVEL" -lt 2 ] || warn_unused_hosts
+	"$ENGINE" rm --force "$PROXY" >/dev/null 2>&1 || true
+	"$ENGINE" network rm "$SESSION_NET" >/dev/null 2>&1 || true
+	rm -rf "$RUN_DIR"
+}
+
+proxy_env_args() {
+	# Print the run arguments that send pi's traffic through the proxy, one
+	# per line. Both spellings are set, because curl only reads lower case
+	# http_proxy and Node only uses them with NODE_USE_ENV_PROXY.
+	local url="http://$PROXY_ALIAS:$PROXY_PORT" name
+	printf '%s\n' --network "$SESSION_NET"
+	for name in HTTP_PROXY HTTPS_PROXY http_proxy https_proxy; do
+		printf '%s\n' --env "$name=$url"
+	done
+	printf '%s\n' --env "NO_PROXY=localhost,127.0.0.1" --env "no_proxy=localhost,127.0.0.1"
+	printf '%s\n' --env "NODE_USE_ENV_PROXY=1"
+
+	# Level 2 decrypts the traffic: trust only the CA of this session. It
+	# replaces the system bundle, so no other certificate is accepted.
+	[ "$LEVEL" -ge 2 ] || return 0
+	local bundle=/etc/ssl/certs/ca-certificates.crt
+	printf '%s\n' --mount "$(bind_mount "$RUN_DIR/ca/mitmproxy-ca-cert.pem" "$bundle" ro)"
+	for name in NODE_EXTRA_CA_CERTS SSL_CERT_FILE REQUESTS_CA_BUNDLE CURL_CA_BUNDLE \
+		GIT_SSL_CAINFO PIP_CERT; do
+		printf '%s\n' --env "$name=$bundle"
+	done
 }
 
 bind_mount() {
@@ -163,6 +603,10 @@ LOGIN=0
 SHELL_MODE=0
 UNSAFE_GIT=0
 EXTRA_ARGS=()
+PASSED_ENVS=""
+ALLOW_FLAGS=""
+SAVE=0
+LIST=0
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--build)
@@ -170,13 +614,38 @@ while [ $# -gt 0 ]; do
 		build_image "$@"
 		;;
 	--login) LOGIN=1 ;;
+	--open-network) LEVEL=0 ;;
+	--level)
+		[ $# -ge 2 ] || die "--level needs a number"
+		LEVEL="$2"
+		shift
+		;;
+	--allow)
+		[ $# -ge 2 ] || die "--allow needs a host"
+		ALLOW="$ALLOW $2"
+		ALLOW_FLAGS="$ALLOW_FLAGS $2"
+		shift
+		;;
+	--save) SAVE=1 ;;
+	--list) LIST=1 ;;
+	--trust)
+		[ $# -ge 2 ] || die "--trust needs a host"
+		TRUST="$TRUST $2"
+		shift
+		;;
 	--shell) SHELL_MODE=1 ;;
 	--unsafe-git) UNSAFE_GIT=1 ;;
 	--mount-ro)
 		[ $# -ge 2 ] || die "--mount-ro needs a path"
 		[ -e "$2" ] || die "no such path: $2"
-		path="$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")"
-		EXTRA_ARGS+=(--mount "$(bind_mount "$path" "$(container_path "$path")" ro)")
+		add_mount "$2" ro
+		shift
+		;;
+	--mount-rw)
+		[ $# -ge 2 ] || die "--mount-rw needs a path"
+		refuse_rw_mount "$2"
+		[ -e "$2" ] || die "no such path: $2"
+		add_mount "$2" rw
 		shift
 		;;
 	--env)
@@ -187,6 +656,7 @@ while [ $# -gt 0 ]; do
 		# An unset variable would remove the image default, so skip it
 		if [ -n "${!2+set}" ]; then
 			EXTRA_ARGS+=(--env "$2")
+			PASSED_ENVS="$PASSED_ENVS $2"
 		else
 			printf 'pi-docker: %s is not set on the host, not passing it\n' "$2" >&2
 		fi
@@ -205,17 +675,25 @@ while [ $# -gt 0 ]; do
 	shift
 done
 
-# Check the image and the working directory
-"$ENGINE" image inspect "$IMAGE" >/dev/null 2>&1 ||
-	die "image $IMAGE not found; build it with: pi-docker --build"
-CWD="$(pwd -P)"
-check_workspace "$CWD"
-WORKDIR="$(container_path "$CWD")"
-
-# Prepare the persistent pi state directory (login, settings, sessions)
-mkdir -p "$STATE_DIR/agent"
-chmod 700 "$STATE_DIR"
-STATE_DIR="$(cd "$STATE_DIR" && pwd -P)"
+# Check the network level and the allowed hosts
+case "$LEVEL" in
+0 | 1 | 2 | 3) ;;
+*) die "unknown level: $LEVEL (use 0, 1, 2 or 3)" ;;
+esac
+for host in $ALLOW $TRUST; do
+	valid_host "$host" || die "invalid host: $host"
+done
+provider_hosts >/dev/null
+[ "$SAVE" -eq 0 ] || [ -n "$ALLOW_FLAGS" ] || die "--save needs --allow HOST"
+[ "$SAVE" -eq 0 ] || save_hosts
+if [ "$LIST" -eq 1 ]; then
+	list_hosts
+	exit 0
+fi
+if [ "$LOGIN" -eq 1 ] && [ "$LEVEL" -ne 0 ]; then
+	printf 'pi-docker: --login runs with an open network, so the browser can reach pi\n' >&2
+	LEVEL=0
+fi
 
 # Choose the user. Podman maps the host user with keep-id. Docker on Linux
 # and macOS runs as the host UID so files in the workspace keep their owner.
@@ -236,6 +714,28 @@ elif ! is_windows_shell; then
 	TMPFS_GID="$(id -g)"
 	USER_ARGS=(--user "$TMPFS_UID:$TMPFS_GID")
 fi
+
+# Check the images and the working directory
+"$ENGINE" image inspect "$IMAGE" >/dev/null 2>&1 ||
+	die "image $IMAGE not found; build it with: pi-docker --build"
+if [ "$LEVEL" -eq 1 ]; then
+	"$ENGINE" image inspect "$PROXY_IMAGE" >/dev/null 2>&1 ||
+		die "image $PROXY_IMAGE not found; build it with: pi-docker --build"
+elif guard_enabled; then
+	"$ENGINE" image inspect "$GUARD_IMAGE" >/dev/null 2>&1 ||
+		die "image $GUARD_IMAGE not found; build it with: pi-docker --build"
+elif [ "$LEVEL" -ge 2 ]; then
+	"$ENGINE" image inspect "$GATE_IMAGE" >/dev/null 2>&1 ||
+		die "image $GATE_IMAGE not found; build it with: pi-docker --build"
+fi
+CWD="$(pwd -P)"
+check_workspace "$CWD"
+WORKDIR="$(container_path "$CWD")"
+
+# Prepare the persistent pi state directory (login, settings, sessions)
+mkdir -p "$STATE_DIR/agent"
+chmod 700 "$STATE_DIR"
+STATE_DIR="$(cd "$STATE_DIR" && pwd -P)"
 
 # Protect git metadata that would run code on the host later
 if [ "$UNSAFE_GIT" -eq 0 ] && [ -d "$CWD/.git" ]; then
@@ -268,6 +768,9 @@ if [ "$LOGIN" -eq 1 ]; then
 	EXTRA_ARGS+=(--env PI_OAUTH_CALLBACK_HOST=0.0.0.0)
 fi
 
+# Mount the paths of the mounts file read-only
+add_config_mounts
+
 # Optional limits and interactive mode
 [ -z "$CPUS" ] || EXTRA_ARGS+=(--cpus "$CPUS")
 if [ -t 0 ] && [ -t 1 ]; then
@@ -282,8 +785,18 @@ if is_windows_shell; then
 	export MSYS_NO_PATHCONV=1
 fi
 
-# Run the container
-exec "$ENGINE" run --rm \
+# Start the egress proxy and route pi through it
+if [ "$LEVEL" -ge 1 ]; then
+	start_proxy
+	while IFS= read -r arg; do
+		EXTRA_ARGS+=("$arg")
+	done < <(proxy_env_args)
+fi
+
+# Run the container. The wrapper waits for it, so the exit trap can remove
+# the proxy afterwards.
+STATUS=0
+"$ENGINE" run --rm \
 	--init \
 	--hostname pi-docker \
 	--cap-drop ALL \
@@ -302,4 +815,5 @@ exec "$ENGINE" run --rm \
 	--env TERM_PROGRAM_VERSION \
 	${USER_ARGS[@]+"${USER_ARGS[@]}"} \
 	"${EXTRA_ARGS[@]}" \
-	"$IMAGE" "$@"
+	"$IMAGE" "$@" || STATUS=$?
+exit "$STATUS"

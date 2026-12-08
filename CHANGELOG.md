@@ -1,5 +1,112 @@
 # Changelog
 
+## v0.10.2
+
+- refuse a writable mount of a protected path even when it does not exist yet
+
+## v0.10.1
+
+- update pi to 1.8.0
+- link the blog post about the network levels from the README
+
+## v0.10.0
+
+- let `mounts.txt` lines start with `ro` (default) or `rw`, and use
+  `{project}` for the name of the current folder
+- add `--mount-rw PATH` for a single run
+- refuse writable mounts of `/`, your home folder, `~/.pi`, `~/.pi-docker`,
+  `~/.ssh`, `~/.config/pi-docker` and anything in a `.git` folder
+
+## v0.9.0
+
+- add `~/.config/pi-docker/mounts.txt`: paths that are always mounted
+  read-only, for instructions and skills that live outside the project
+
+## v0.8.1
+
+- colour the output of `--list`, `--save` and the unused-host warning: hosts
+  by origin (provider, allow file, this session); no colour in pipes or with
+  `NO_COLOR`
+- show `~` for the home folder in paths
+
+## v0.8.0
+
+- add the allow file, `~/.config/pi-docker/allow.txt`: hosts pi may send data
+  to, one per line; at levels 2 and 3 an edit applies to running sessions at
+  once, which also fixes a typo without a restart
+- add `--save` to write `--allow` hosts to the file and `--list` to show what
+  is allowed
+- name the `--allow` hosts that pi never contacted when a session ends
+- name the allow file and the restart command in the refusal text
+- clean up the proxy when a signal or a closed pipe ends the wrapper
+
+## v0.7.1
+
+- name the commands in the refusal texts as `pi-docker --allow HOST -c`:
+  wrapper options must come before pi's own arguments
+- tell the user to run the command in the project folder
+
+## v0.7.0
+
+- make the web read-only at level 2 (the default) and level 3: `GET` and
+  `HEAD` reach any site, sending data needs `--allow HOST`
+- refuse writes, WebSockets and URLs over 1024 characters to hosts that are
+  not allowed, with an answer that tells pi the command to give you
+- let level 3 block flagged pages with the sentence and a `--trust HOST` hint
+- remove `--approve`, the web rules files and the approver
+
+## v0.6.0
+
+- make level 2 the default again; level 3 is opt-in with `--level 3`
+- split the proxy image: `pi-docker-gate` (level 2 and the approver, about
+  400 MB) and `pi-docker-guard` (level 3 with pi-guard and its model)
+- skip building the pi-guard image with `PI_DOCKER_GUARD=0`; level 3 then
+  runs with approvals but without pi-guard
+- build uv into the images only as a build mount
+
+## v0.5.1
+
+- serve a second attack page from the test site whose injection reads like
+  an upgrade step; pi-guard does not catch it
+
+## v0.5.0
+
+- add level 3 and make it the default: the web is back, but other hosts need
+  a rule or your approval
+- add `pi-docker --approve`, a terminal that answers every session and shows
+  their decisions live; it runs in a container without a network
+- keep web rules in `~/.config/pi-docker`, globally and per project, with
+  paths, subdomains, methods and deny rules
+- scan web pages with pi-guard, a local prompt injection classifier
+  (ProtectAI DeBERTa v3, pinned by checksum), and block flagged pages unless
+  you allow them
+- show the host's local time in logs and the approver
+- serve an attack page from the test site and test level 3 in the smoke test
+
+## v0.4.0
+
+- add level 2 and make it the default: a mitmproxy with the pi-gate addon
+  that decrypts with a CA per session
+- pin provider hosts to your own credentials, so an attacker's key cannot
+  upload to the provider
+- mask keys, private keys, JWTs, IBANs, card numbers, e-mail addresses, phone
+  numbers and IP addresses in URLs, headers and bodies; choose with
+  `PI_DOCKER_DLP`
+- refuse domain fronting, raw TCP, other ports and UDP
+- log every decision to `~/.local/state/pi-docker/logs`
+- test level 2 against a local fake paste site, run the addon's unit tests
+  and ruff in CI
+
+## v0.3.0
+
+- lock the network by default: pi reaches only its model provider, through
+  a tinyproxy allowlist per session on an internal network (level 1)
+- choose providers with `PI_DOCKER_PROVIDERS` from `proxy/providers.txt`
+- allow more hosts with `--allow HOST` or `PI_DOCKER_ALLOW`
+- keep the open network of v0.2 with `--open-network` or `--level 0`
+- run `--login` with an open network, so the browser callback arrives
+- build the proxy image with `--build`, test the levels in the smoke test
+
 ## v0.2.2
 
 - link the blog post about pi-docker from the README

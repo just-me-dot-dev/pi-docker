@@ -11,7 +11,7 @@ FROM ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa
 FROM node:24-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4
 
 # pi release to install, override with --build-arg PI_VERSION=x.y.z
-ARG PI_VERSION=1.6.1
+ARG PI_VERSION=1.8.0
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 

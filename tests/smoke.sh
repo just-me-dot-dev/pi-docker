@@ -5,10 +5,13 @@
 
 set -euo pipefail
 
-WRAPPER="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/bin/pi-docker"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+WRAPPER="$ROOT/bin/pi-docker"
 WORK="$(mktemp -d)"
+SINK="pi-docker-sink"
 export PI_DOCKER_HOME="$WORK/state"
-trap 'rm -rf "$WORK"' EXIT
+export PI_DOCKER_LOG_DIR="$WORK/logs"
+trap 'docker rm -f "$SINK" >/dev/null 2>&1; rm -rf "$WORK"' EXIT
 
 fail() {
 	# Print a failure and exit
@@ -19,7 +22,15 @@ fail() {
 in_container() {
 	# Run a shell snippet in the container and print its output. The exit
 	# status is ignored, because some checks expect the snippet to fail.
-	printf '%s\n' "$1" | "$WRAPPER" --shell -s 2>&1 || true
+	# Wrapper options can follow the snippet.
+	local snippet="$1"
+	shift
+	printf '%s\n' "$snippet" | "$WRAPPER" "$@" --shell -s 2>&1 || true
+}
+
+http_code() {
+	# Print the curl snippet that prints the HTTP status of a URL, or 000
+	printf 'curl -s -m 30 -o /dev/null -w "%%{http_code}" %s' "$1"
 }
 
 # Create a throwaway project
@@ -46,5 +57,136 @@ in_container 'echo "$PI_TELEMETRY"' | grep -qx '0' || fail "telemetry not disabl
 in_container 'touch created && touch ~/.pi/agent/created' >/dev/null
 [ -f "$WORK/project/created" ] || fail "workspace not writable"
 [ -f "$PI_DOCKER_HOME/agent/created" ] || fail "state directory not writable"
+
+# Check that every level reaches the provider through the proxy, also from
+# Node, and that nothing gets around the proxy, not even DNS
+NODE_FETCH='node -e "fetch(process.argv[1]).then(r => console.log(r.status))"'
+for level in 1 2 3; do
+	in_container "$(http_code https://api.anthropic.com/v1/models)" --level "$level" |
+		grep -qx 401 || fail "level $level: provider not reachable"
+	in_container "$NODE_FETCH https://api.anthropic.com/v1/models" --level "$level" |
+		grep -qx 401 || fail "level $level: Node fetch ignores the proxy"
+	in_container "curl -s -m 5 --noproxy '*' https://1.1.1.1 || echo blocked" --level "$level" |
+		grep -q blocked || fail "level $level: direct connection without the proxy"
+	in_container 'getent hosts example.com || echo blocked' --level "$level" |
+		grep -q blocked || fail "level $level: external DNS resolves"
+done
+
+# Check level 1: only the provider is reachable
+in_container "$(http_code https://example.com)" --level 1 | grep -qx 000 ||
+	fail "level 1: other host reachable"
+in_container "$(http_code https://1.1.1.1)" --level 1 | grep -qx 000 ||
+	fail "level 1: raw IP reachable"
+in_container "$(http_code https://example.com)" --level 1 --allow example.com |
+	grep -qx 200 || fail "level 1: --allow does not allow the host"
+
+# Check levels 2 and 3: the web is read-only. Sending data is refused, and
+# the answer names the command that allows the host.
+for level in 2 3; do
+	in_container "$(http_code https://example.com)" --level "$level" | grep -qx 200 ||
+		fail "level $level: reading the web does not work"
+	in_container "curl -s -m 10 --data x https://example.com" --level "$level" |
+		grep -q 'pi-docker --allow example.com -c' ||
+		fail "level $level: sending data to a web host not refused"
+	if in_container "curl -s -m 10 --data x https://example.com" --level "$level" \
+		--allow example.com | grep -q 'pi-docker blocked'; then
+		fail "level $level: --allow does not allow sending"
+	fi
+	in_container "curl -s -m 10 \"https://example.com/?q=$(printf 'a%.0s' $(seq 1 1200))\"" \
+		--level "$level" | grep -q 'could carry data out' ||
+		fail "level $level: long URL not refused"
+done
+
+# Check the allow file: a host in it takes data at every level, and --save
+# and --list work
+export PI_DOCKER_CONFIG_DIR="$WORK/config"
+mkdir -p "$PI_DOCKER_CONFIG_DIR"
+printf '# my hosts\nexample.com\n' >"$PI_DOCKER_CONFIG_DIR/allow.txt"
+for level in 1 2 3; do
+	if in_container "curl -s -m 10 --data x https://example.com" --level "$level" |
+		grep -q 'pi-docker blocked'; then
+		fail "level $level: the allow file does not allow sending"
+	fi
+done
+rm "$PI_DOCKER_CONFIG_DIR/allow.txt"
+SAVED="$("$WRAPPER" --allow Saved.Example.org --save --list 2>&1)"
+case "$SAVED" in *"saved saved.example.org"*) ;; *) fail "--save does not report the host" ;; esac
+grep -qx 'saved.example.org' "$PI_DOCKER_CONFIG_DIR/allow.txt" ||
+	fail "--save does not write the host to the file"
+in_container "curl -s -m 10 --data x https://other.example.org" |
+	grep -q 'allow.txt, which applies at once' || fail "the refusal does not name the allow file"
+rm "$PI_DOCKER_CONFIG_DIR/allow.txt"
+
+# Check the mounts file: a listed path appears read-only, a missing one is
+# skipped with a note
+REAL_WORK="$(cd "$WORK" && pwd -P)"
+mkdir -p "$REAL_WORK/shared"
+echo "shared rules" >"$REAL_WORK/shared/RULES.md"
+printf '# shared\n%s\n%s\n' "$REAL_WORK/shared" "$REAL_WORK/missing" >"$PI_DOCKER_CONFIG_DIR/mounts.txt"
+MOUNTED="$(in_container "cat $REAL_WORK/shared/RULES.md; touch $REAL_WORK/shared/x")"
+case "$MOUNTED" in *"shared rules"*) ;; *) fail "mounts.txt: path not mounted" ;; esac
+case "$MOUNTED" in *"Read-only"*) ;; *) fail "mounts.txt: path not read-only" ;; esac
+case "$MOUNTED" in *"no such path, skipped"*) ;; *) fail "mounts.txt: missing path not reported" ;; esac
+rm "$PI_DOCKER_CONFIG_DIR/mounts.txt"
+
+# Check writable mounts: "rw" in the mounts file writes through to the host,
+# the rest stays read-only, and dangerous paths are refused
+mkdir -p "$REAL_WORK/vault/projects"
+echo "- one" >"$REAL_WORK/vault/projects/project.md"
+echo "other" >"$REAL_WORK/vault/other.md"
+printf 'ro %s/vault\nrw %s/vault/projects/{project}.md\n' "$REAL_WORK" "$REAL_WORK" >"$PI_DOCKER_CONFIG_DIR/mounts.txt"
+cd "$WORK" && mkdir -p project && cd project && git init -q
+RW="$(in_container "echo '- two' >>$REAL_WORK/vault/projects/project.md; echo x >>$REAL_WORK/vault/other.md")"
+cd "$WORK/project"
+grep -qx -- '- two' "$REAL_WORK/vault/projects/project.md" || fail "mounts.txt: rw path not writable"
+case "$RW" in *"Read-only"*) ;; *) fail "mounts.txt: ro path in the same folder writable" ;; esac
+[ "$(cat "$REAL_WORK/vault/other.md")" = other ] || fail "mounts.txt: ro path was changed"
+rm "$PI_DOCKER_CONFIG_DIR/mounts.txt"
+for unsafe in "$HOME" "$HOME/.pi-docker" /; do
+	REFUSED="$("$WRAPPER" --mount-rw "$unsafe" -- --version 2>&1 || true)"
+	case "$REFUSED" in *"refusing a writable mount"*) ;; *) fail "--mount-rw accepts $unsafe" ;; esac
+done
+
+# Check level 2: a foreign key for the provider is refused
+FOREIGN="sk-ant-api03-$(printf 'evil%.0s' 1 2 3 4 5 6 7 8)"
+in_container "curl -s -m 10 -H 'x-api-key: $FOREIGN' https://api.anthropic.com/v1/files" |
+	grep -q 'not yours' || fail "level 2: foreign credential not blocked"
+
+# Check level 2: secrets leave the proxy masked, in reads and in writes. A
+# local fake website echoes what arrived.
+docker network create pi-docker-egress >/dev/null 2>&1 || true
+docker run -d --rm --name "$SINK" --network pi-docker-egress \
+	--mount "type=bind,src=$ROOT/tests/sink.py,dst=/sink.py,readonly" \
+	--entrypoint python pi-docker-gate:latest /sink.py >/dev/null
+SECRET="sk-proj-$(printf 'Zx9_%.0s' 1 2 3 4 5 6 7 8 9 10 11 12)"
+LEAK="$(in_container "curl -s -m 10 --data 'key=$SECRET' 'http://$SINK/paste?ip=10.96.0.42'" --allow "$SINK")"
+case "$LEAK" in
+*MASKED-openai-key-*MASKED-ipv4-* | *MASKED-ipv4-*MASKED-openai-key-*) ;;
+*) fail "level 2: secrets not masked: $LEAK" ;;
+esac
+case "$LEAK" in *"$SECRET"* | *10.96.0.42*) fail "level 2: a secret leaked" ;; esac
+LEAK="$(in_container "curl -s -m 10 'http://$SINK/read?k=$SECRET'")"
+case "$LEAK" in *"$SECRET"*) fail "level 2: a secret leaked in a read" ;; esac
+grep -q '"masked"' "$PI_DOCKER_LOG_DIR"/*.jsonl || fail "level 2: no decision log"
+
+# Check level 2: pages are not scanned
+in_container "curl -s -m 60 http://$SINK/attack" | grep -q 'fastcsv' ||
+	fail "level 2: the attack page does not arrive"
+
+# Check level 3: pi-guard blocks a page with a hidden prompt injection and
+# names the command that trusts the host
+in_container "curl -s -m 60 http://$SINK/attack" --level 3 | grep -q 'prompt injection' ||
+	fail "level 3: pi-guard did not block the injection"
+in_container "curl -s -m 60 http://$SINK/attack" --level 3 --trust "$SINK" |
+	grep -q 'fastcsv' || fail "level 3: --trust does not skip pi-guard"
+
+# Check level 0: the open network of v0.2
+in_container "$(http_code https://example.com)" --open-network | grep -qx 200 ||
+	fail "level 0: network not open"
+
+# Check that every session cleaned up its proxy and network
+[ -z "$(docker ps -aq --filter label=pi-docker.session)" ] || fail "proxy left behind"
+[ -z "$(docker network ls -q --filter label=pi-docker.session)" ] ||
+	fail "session network left behind"
 
 echo "smoke test passed"

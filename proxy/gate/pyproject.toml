@@ -1,0 +1,39 @@
+[project]
+name = "pi-gate"
+version = "0.8.0"
+description = "Egress proxy addon of pi-docker: provider pinning, data loss prevention, web approvals and prompt injection scanning."
+requires-python = ">=3.13"
+dependencies = ["mitmproxy>=12.3.1"]
+
+# pi-guard's classifier, only in the level 3 image
+[project.optional-dependencies]
+guard = [
+    "numpy>=2.3",
+    "onnxruntime>=1.23",
+    "tokenizers>=0.22",
+]
+
+[dependency-groups]
+dev = ["pytest>=9.0"]
+
+[tool.uv]
+default-groups = ["dev"]
+package = true
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = ""
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff.format]
+indent-style = "tab"
+
+[tool.ruff.lint]
+select = ["E", "F", "EXE"]
+# Library modules keep the shebang but are not executable.
+ignore = ["EXE001"]
