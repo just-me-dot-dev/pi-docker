@@ -10,6 +10,7 @@ import os
 
 from mitmproxy import http, tcp, udp
 
+from pi_gate.allowlist import AllowList
 from pi_gate.config import Config
 from pi_gate.credentials import CredentialStore, extract
 from pi_gate.dlp import Finding, Masker
@@ -66,14 +67,19 @@ def summary(findings: list[Finding]) -> dict[str, int]:
 	return counts
 
 
-def allow_hint(host: str) -> str:
+def allow_hint(host: str, file: str) -> str:
 	"""
-	This function returns the command that allows a host for sending data.
+	This function returns what the user can do to let pi send data to a
+	host: edit the allow file, which applies at once, or restart the session
+	with the host as an option.
 	"""
+	hint: str = ""
+	if file:
+		hint = f"add the line `{host}` to {file}, which applies at once, or "
 	return (
-		f"to let pi send data to {host}, exit pi and run "
+		f"to let pi send data to {host}, {hint}exit pi and run "
 		f"`pi-docker --allow {host} -c` in the project folder "
-		"(-c continues this session)."
+		"(-c continues this session, --save keeps the host)."
 	)
 
 
@@ -101,6 +107,9 @@ class Gate:
 			os.environ.get(name, "") for name in config.credential_envs
 		)
 
+		# The allow file on the host, read again when it changes
+		self.allowed: AllowList = AllowList(config.allow_file)
+
 		# Level 3: pi-guard
 		self.guard: Guard | None = None
 		if config.level >= 3 and config.guard_dir is not None:
@@ -111,12 +120,29 @@ class Gate:
 			"start",
 			level=config.level,
 			hosts=" ".join(
-				sorted(config.api_hosts | config.auth_hosts | config.extra_hosts)
+				sorted(
+					config.api_hosts
+					| config.auth_hosts
+					| config.extra_hosts
+					| self.allowed.hosts()
+				)
 			),
 			dlp=" ".join(config.categories),
 			credentials=len(self.credentials.own),
 			guard="on" if self.guard else "off",
 		)
+
+	def kind(self, host: str) -> str:
+		"""
+		This method returns how a host is treated: "api", "auth", "extra" for
+		hosts the user allowed with an option or in the allow file, or "web".
+		"""
+		known: str | None = self.config.kind(host)
+		if known is not None:
+			return known
+		if host.lower().rstrip(".") in self.allowed.hosts():
+			return "extra"
+		return "web"
 
 	def http_connect(self, flow: http.HTTPFlow) -> None:
 		"""
@@ -140,7 +166,7 @@ class Gate:
 			self.log.write("blocked", host=host, reason="port")
 			block(flow, f"port {flow.request.port} is not allowed")
 			return
-		kind: str = self.config.kind(host) or "web"
+		kind: str = self.kind(host)
 		flow.metadata["pi_gate_kind"] = kind
 
 		# Refuse a Host header that names another host (domain fronting)
@@ -211,7 +237,7 @@ class Gate:
 				flow,
 				f"{method} {host}{request.path[:60]} would send data, and the "
 				"web is read-only for hosts that are not allowed.",
-				allow_hint(host),
+				allow_hint(host, self.config.allow_file_hint),
 			)
 			return False
 
@@ -221,7 +247,7 @@ class Gate:
 			block(
 				flow,
 				f"{host} wants a WebSocket, which can send data.",
-				allow_hint(host),
+				allow_hint(host, self.config.allow_file_hint),
 			)
 			return False
 
@@ -232,7 +258,7 @@ class Gate:
 				flow,
 				f"the URL is longer than {self.config.max_url} characters and "
 				"could carry data out.",
-				allow_hint(host),
+				allow_hint(host, self.config.allow_file_hint),
 			)
 			return False
 		return True

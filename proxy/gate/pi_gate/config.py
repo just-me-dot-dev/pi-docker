@@ -61,6 +61,8 @@ class Config:
 	auth_file: Path
 	credential_envs: tuple[str, ...]
 	log_path: Path | None
+	allow_file: Path
+	allow_file_hint: str
 	trust_hosts: frozenset[str]
 	max_url: int
 	guard_dir: Path | None
@@ -101,6 +103,10 @@ class Config:
 			auth_file=Path(env.get("PI_GATE_AUTH_FILE", "/etc/pi-gate/auth.json")),
 			credential_envs=tuple(env.get("PI_GATE_CREDENTIAL_ENVS", "").split()),
 			log_path=Path(log) if log else None,
+			allow_file=Path(
+				env.get("PI_GATE_ALLOW_FILE", "/etc/pi-gate/allow/allow.txt")
+			),
+			allow_file_hint=env.get("PI_GATE_ALLOW_FILE_HINT", ""),
 			trust_hosts=frozenset(
 				h.lower() for h in env.get("PI_GATE_TRUST", "").split()
 			),

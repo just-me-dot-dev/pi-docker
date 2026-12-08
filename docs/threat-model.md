@@ -19,7 +19,7 @@ the damage to the project you started it in.
 | Uploads to arbitrary hosts | Levels 1 and 2: pi sits on an internal network without a route out. A proxy per session only lets the provider hosts and `--allow` hosts through. External names do not resolve, so DNS cannot carry data out either. |
 | Uploads to the provider with foreign keys | Level 2 (default): requests to provider hosts must carry your own credentials, learned from pi's login and `--env` at the start and from token refreshes. |
 | Known secrets and personal data | Levels 2 and 3: keys, private keys, JWTs, IBANs, card numbers, e-mail addresses, phone numbers and IP addresses are masked in every request before it leaves. |
-| Uploads to web hosts | Levels 2 and 3 (default is 2): the web is read-only. Only `GET` and `HEAD` without a body reach hosts that are not on your list; WebSockets and URLs over 1024 characters are refused. Sending data needs `--allow HOST`, a start option of the wrapper that the agent cannot change. |
+| Uploads to web hosts | Levels 2 and 3 (default is 2): the web is read-only. Only `GET` and `HEAD` without a body reach hosts that are not on your list; WebSockets and URLs over 1024 characters are refused. Sending data needs a host in `~/.config/pi-docker/allow.txt` or `--allow HOST`. The file stays on your machine and is mounted read-only into the proxy, so the agent cannot edit it. |
 | Prompt injections in web pages | Level 3: pi-guard, a local classifier, reads every web response before the agent does. Flagged pages are blocked; `--trust HOST` skips a host. |
 
 ## What the container does NOT protect
@@ -50,7 +50,7 @@ attacker reads the query. Known secret formats are masked in URLs and the
 length is limited to 1024 characters, but other text goes through. For a
 project where this matters, use level 1, which allows no web at all.
 
-**Allowed hosts.** Every `--allow` host receives whatever the agent sends,
+**Allowed hosts.** Every host in the allow file and every `--allow` host receives whatever the agent sends,
 masked. Allow narrow, and only for the task.
 
 **pi-guard is a classifier.** It misses injections that read like ordinary

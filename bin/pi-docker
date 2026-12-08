@@ -20,6 +20,8 @@ GUARD_THRESHOLD="${PI_DOCKER_GUARD_THRESHOLD:-0.92}"
 LOG_DIR="${PI_DOCKER_LOG_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/pi-docker/logs}"
 PROVIDERS="${PI_DOCKER_PROVIDERS:-anthropic}"
 ALLOW="${PI_DOCKER_ALLOW:-}"
+CONFIG_DIR="${PI_DOCKER_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/pi-docker}"
+ALLOW_FILE="$CONFIG_DIR/allow.txt"
 TRUST="${PI_DOCKER_TRUST:-}"
 STATE_DIR="${PI_DOCKER_HOME:-$HOME/.pi-docker}"
 MEMORY="${PI_DOCKER_MEMORY:-4g}"
@@ -59,6 +61,8 @@ Wrapper options:
                      0 = open network as in pi-docker v0.2
   --open-network     Same as --level 0
   --allow HOST       Let pi send data to HOST, not only read it (repeatable)
+  --save             Also write the --allow hosts to the allow file
+  --list             Show the hosts pi may send data to, then exit
   --trust HOST       Level 3: do not scan pages of HOST with pi-guard
                      (repeatable)
   --login            Publish the OAuth callback ports for this run; the run
@@ -86,6 +90,7 @@ Environment:
   PI_DOCKER_PROVIDERS  Model providers to allow, from proxy/providers.txt
                      (default: anthropic)
   PI_DOCKER_ALLOW    Hosts pi may send data to, separated by spaces
+  PI_DOCKER_CONFIG_DIR  Folder of the allow file (default: ~/.config/pi-docker)
   PI_DOCKER_TRUST    Hosts pi-guard skips, separated by spaces
   PI_DOCKER_HOME     Host directory mounted as ~/.pi (default: ~/.pi-docker)
   PI_DOCKER_ENGINE   docker or podman (default: auto-detect)
@@ -93,6 +98,9 @@ Environment:
   PI_DOCKER_MEMORY   Memory limit (default: 4g)
   PI_DOCKER_PIDS     Process limit (default: 1024)
   PI_DOCKER_CPUS     CPU limit (default: none)
+
+The allow file, ~/.config/pi-docker/allow.txt, holds one host per line. At
+levels 2 and 3, changes apply to running sessions at once.
 
 Examples:
   pi-docker --build
@@ -227,13 +235,73 @@ provider_hosts() {
 	done
 }
 
+file_hosts() {
+	# Print the hosts of the allow file, one per line
+	[ -f "$ALLOW_FILE" ] || return 0
+	sed 's/#.*//' "$ALLOW_FILE" | awk 'NF { print tolower($1) }'
+}
+
 allowed_hosts() {
-	# Print every host the proxy lets through, without marks, one per line
+	# Print every host the level 1 proxy lets through, without marks, one per
+	# line
 	local host
 	{
 		provider_hosts
 		for host in $ALLOW; do printf '%s\n' "$host"; done
+		file_hosts
 	} | sed 's/^auth://' | sort -u
+}
+
+ensure_allow_file() {
+	# Create the allow file with a short explanation, so the proxy can mount
+	# its folder and you find the file
+	mkdir -p "$CONFIG_DIR"
+	[ -f "$ALLOW_FILE" ] || cat >"$ALLOW_FILE" <<'HEADER'
+# Hosts pi may send data to (POST, PUT, ...), one per line. Reading the web
+# needs no entry. At levels 2 and 3, changes apply at once, no restart.
+# Example:
+# api.example.com
+HEADER
+}
+
+save_hosts() {
+	# Add the hosts given with --allow to the allow file, once each
+	local host
+	ensure_allow_file
+	for host in $ALLOW_FLAGS; do
+		host="$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')"
+		if file_hosts | grep -qxF "$host"; then
+			printf 'pi-docker: %s is already in %s\n' "$host" "$ALLOW_FILE" >&2
+		else
+			printf '%s\n' "$host" >>"$ALLOW_FILE"
+			printf 'pi-docker: saved %s to %s\n' "$host" "$ALLOW_FILE" >&2
+		fi
+	done
+}
+
+list_hosts() {
+	# Show every host pi may reach for sending data, and where it comes from
+	local host
+	printf 'model provider (%s):\n' "$PROVIDERS"
+	provider_hosts | sed 's/^auth://; s/^/  /'
+	printf 'allow file %s:\n' "$ALLOW_FILE"
+	file_hosts | sed 's/^/  /'
+	printf 'this run (--allow, PI_DOCKER_ALLOW):\n'
+	for host in $ALLOW; do printf '  %s\n' "$host"; done
+	printf 'Everything else can only be read.\n'
+}
+
+# shellcheck disable=SC2329 # Invoked by the exit trap
+warn_unused_hosts() {
+	# After a level 2 or 3 session, name the hosts given with --allow that
+	# pi never contacted, which is how a typo shows up
+	local host unused="" log="$LOG_DIR/${LOG_FILE:-}"
+	[ -n "${LOG_FILE:-}" ] && [ -f "$log" ] || return 0
+	for host in $ALLOW; do
+		host="$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')"
+		grep -qF "\"host\": \"$host\"" "$log" || unused="$unused $host"
+	done
+	[ -z "$unused" ] || printf 'pi-docker: allowed but never used:%s\n' "$unused" >&2
 }
 
 write_tinyproxy_allow() {
@@ -267,7 +335,9 @@ start_proxy() {
 	PROXY="pi-docker-proxy-$SESSION"
 	RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/pi-docker.XXXXXX")"
 	RUN_DIR="$(cd "$RUN_DIR" && pwd -P)"
+	# Clean up on exit and also when a signal or a closed pipe ends the wrapper
 	trap stop_proxy EXIT
+	trap 'exit 130' INT TERM HUP PIPE
 
 	# Create the networks and the proxy of the level, then join it to the
 	# session network
@@ -309,6 +379,7 @@ create_gate() {
 	# is created for this session only and its key never leaves the proxy.
 	local args=() name auth image="$GATE_IMAGE" guard_dir="" memory=512m
 	while IFS= read -r arg; do args+=("$arg"); done < <(proxy_base_args)
+	ensure_allow_file
 	mkdir -p "$RUN_DIR/ca" "$LOG_DIR"
 	LOG_FILE="$(date +%Y%m%d-%H%M%S)-$SESSION.jsonl"
 
@@ -333,11 +404,13 @@ create_gate() {
 		${USER_ARGS[@]+"${USER_ARGS[@]}"} \
 		--tmpfs "/tmp:rw,nosuid,nodev,size=64m" \
 		--mount "$(bind_mount "$RUN_DIR/ca" /run/pi-gate/ca)" \
+		--mount "$(bind_mount "$CONFIG_DIR" /etc/pi-gate/allow ro)" \
 		--mount "$(bind_mount "$LOG_DIR" /var/log/pi-gate)" \
 		--mount "$(bind_mount "$(repo_dir)/proxy/providers.txt" /etc/pi-gate/providers.txt ro)" \
 		--env "PI_GATE_LEVEL=$LEVEL" \
 		--env "PI_GATE_PROVIDERS=$PROVIDERS" \
 		--env "PI_GATE_ALLOW=$ALLOW" \
+		--env "PI_GATE_ALLOW_FILE_HINT=${ALLOW_FILE/#$HOME/\~}" \
 		--env "PI_GATE_DLP=$DLP" \
 		--env "PI_GATE_CREDENTIAL_ENVS=$PASSED_ENVS" \
 		--env "PI_GATE_LOG=/var/log/pi-gate/$LOG_FILE" \
@@ -379,6 +452,7 @@ guard_enabled() {
 stop_proxy() {
 	# Remove the proxy, the session network and the run directory
 	[ -n "${SESSION:-}" ] || return 0
+	[ "$LEVEL" -lt 2 ] || warn_unused_hosts
 	"$ENGINE" rm --force "$PROXY" >/dev/null 2>&1 || true
 	"$ENGINE" network rm "$SESSION_NET" >/dev/null 2>&1 || true
 	rm -rf "$RUN_DIR"
@@ -424,6 +498,9 @@ SHELL_MODE=0
 UNSAFE_GIT=0
 EXTRA_ARGS=()
 PASSED_ENVS=""
+ALLOW_FLAGS=""
+SAVE=0
+LIST=0
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--build)
@@ -440,8 +517,11 @@ while [ $# -gt 0 ]; do
 	--allow)
 		[ $# -ge 2 ] || die "--allow needs a host"
 		ALLOW="$ALLOW $2"
+		ALLOW_FLAGS="$ALLOW_FLAGS $2"
 		shift
 		;;
+	--save) SAVE=1 ;;
+	--list) LIST=1 ;;
 	--trust)
 		[ $# -ge 2 ] || die "--trust needs a host"
 		TRUST="$TRUST $2"
@@ -492,6 +572,12 @@ for host in $ALLOW $TRUST; do
 	valid_host "$host" || die "invalid host: $host"
 done
 provider_hosts >/dev/null
+[ "$SAVE" -eq 0 ] || [ -n "$ALLOW_FLAGS" ] || die "--save needs --allow HOST"
+[ "$SAVE" -eq 0 ] || save_hosts
+if [ "$LIST" -eq 1 ]; then
+	list_hosts
+	exit 0
+fi
 if [ "$LOGIN" -eq 1 ] && [ "$LEVEL" -ne 0 ]; then
 	printf 'pi-docker: --login runs with an open network, so the browser can reach pi\n' >&2
 	LEVEL=0

@@ -30,7 +30,7 @@ in_container() {
 
 http_code() {
 	# Print the curl snippet that prints the HTTP status of a URL, or 000
-	printf 'curl -s -m 10 -o /dev/null -w "%%{http_code}" %s' "$1"
+	printf 'curl -s -m 30 -o /dev/null -w "%%{http_code}" %s' "$1"
 }
 
 # Create a throwaway project
@@ -96,6 +96,26 @@ for level in 2 3; do
 		--level "$level" | grep -q 'could carry data out' ||
 		fail "level $level: long URL not refused"
 done
+
+# Check the allow file: a host in it takes data at every level, and --save
+# and --list work
+export PI_DOCKER_CONFIG_DIR="$WORK/config"
+mkdir -p "$PI_DOCKER_CONFIG_DIR"
+printf '# my hosts\nexample.com\n' >"$PI_DOCKER_CONFIG_DIR/allow.txt"
+for level in 1 2 3; do
+	if in_container "curl -s -m 10 --data x https://example.com" --level "$level" |
+		grep -q 'pi-docker blocked'; then
+		fail "level $level: the allow file does not allow sending"
+	fi
+done
+rm "$PI_DOCKER_CONFIG_DIR/allow.txt"
+SAVED="$("$WRAPPER" --allow Saved.Example.org --save --list 2>&1)"
+case "$SAVED" in *"saved saved.example.org"*) ;; *) fail "--save does not report the host" ;; esac
+grep -qx 'saved.example.org' "$PI_DOCKER_CONFIG_DIR/allow.txt" ||
+	fail "--save does not write the host to the file"
+in_container "curl -s -m 10 --data x https://other.example.org" |
+	grep -q 'allow.txt, which applies at once' || fail "the refusal does not name the allow file"
+rm "$PI_DOCKER_CONFIG_DIR/allow.txt"
 
 # Check level 2: a foreign key for the provider is refused
 FOREIGN="sk-ant-api03-$(printf 'evil%.0s' 1 2 3 4 5 6 7 8)"

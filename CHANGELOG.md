@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.8.0
+
+- add the allow file, `~/.config/pi-docker/allow.txt`: hosts pi may send data
+  to, one per line; at levels 2 and 3 an edit applies to running sessions at
+  once, which also fixes a typo without a restart
+- add `--save` to write `--allow` hosts to the file and `--list` to show what
+  is allowed
+- name the `--allow` hosts that pi never contacted when a session ends
+- name the allow file and the restart command in the refusal text
+- clean up the proxy when a signal or a closed pipe ends the wrapper
+
 ## v0.7.1
 
 - name the commands in the refusal texts as `pi-docker --allow HOST -c`:
