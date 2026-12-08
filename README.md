@@ -365,7 +365,9 @@ There are two ways to allow a host:
   options such as `--allow` go before pi's own arguments like `-c`, which
   continues the last session.
 
-`pi-docker --list` shows what is allowed and where each host comes from. When
+`pi-docker --list` shows what is allowed and where each host comes from, in
+colour on a terminal (provider hosts cyan, the allow file green, this session
+yellow; `NO_COLOR=1` turns it off). When
 a session ends, pi-docker names the `--allow` hosts that pi never contacted,
 which is how a typo shows up.
 

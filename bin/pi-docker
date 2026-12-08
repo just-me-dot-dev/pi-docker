@@ -22,6 +22,17 @@ PROVIDERS="${PI_DOCKER_PROVIDERS:-anthropic}"
 ALLOW="${PI_DOCKER_ALLOW:-}"
 CONFIG_DIR="${PI_DOCKER_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/pi-docker}"
 ALLOW_FILE="$CONFIG_DIR/allow.txt"
+TILDE='~'
+ALLOW_FILE_SHORT="${ALLOW_FILE/#"$HOME"/$TILDE}"
+
+# Colours only on a terminal, decided once because command substitutions
+# have a pipe as stdout
+COLOR_OUT=0
+COLOR_ERR=0
+if [ -z "${NO_COLOR:-}" ]; then
+	if [ -t 1 ]; then COLOR_OUT=1; fi
+	if [ -t 2 ]; then COLOR_ERR=1; fi
+fi
 TRUST="${PI_DOCKER_TRUST:-}"
 STATE_DIR="${PI_DOCKER_HOME:-$HOME/.pi-docker}"
 MEMORY="${PI_DOCKER_MEMORY:-4g}"
@@ -271,24 +282,51 @@ save_hosts() {
 	for host in $ALLOW_FLAGS; do
 		host="$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')"
 		if file_hosts | grep -qxF "$host"; then
-			printf 'pi-docker: %s is already in %s\n' "$host" "$ALLOW_FILE" >&2
+			printf '%s %s is already in the allow file\n' "$(paint 2 2 "i")" "$(paint 2 "32;1" "$host")" >&2
 		else
 			printf '%s\n' "$host" >>"$ALLOW_FILE"
-			printf 'pi-docker: saved %s to %s\n' "$host" "$ALLOW_FILE" >&2
+			printf '%s saved %s to %s\n' "$(paint 2 32 "✓")" "$(paint 2 "32;1" "$host")" "$ALLOW_FILE_SHORT" >&2
 		fi
 	done
+}
+
+paint() {
+	# Print $3 in the ANSI style $2 when stream $1 (1 or 2) is a terminal
+	# and NO_COLOR is not set, and plain otherwise
+	local on="$COLOR_OUT"
+	[ "$1" != 2 ] || on="$COLOR_ERR"
+	if [ "$on" = 1 ]; then
+		printf '\033[%sm%s\033[0m' "$2" "$3"
+	else
+		printf '%s' "$3"
+	fi
+}
+
+list_group() {
+	# Print one group of the host list: a heading, a note in grey, and the
+	# hosts from stdin in a colour, or "none"
+	local heading="$1" note="$2" colour="$3" host found=0
+	printf '%s' "$(paint 1 1 "$heading")"
+	[ -z "$note" ] || printf ' %s' "$(paint 1 2 "$note")"
+	printf '\n'
+	while IFS= read -r host; do
+		[ -n "$host" ] || continue
+		printf '  %s %s\n' "$(paint 1 "$colour" "●")" "$(paint 1 "$colour;1" "$host")"
+		found=1
+	done
+	[ "$found" -eq 1 ] || printf '  %s\n' "$(paint 1 2 "none")"
 }
 
 list_hosts() {
 	# Show every host pi may reach for sending data, and where it comes from
 	local host
-	printf 'model provider (%s):\n' "$PROVIDERS"
-	provider_hosts | sed 's/^auth://; s/^/  /'
-	printf 'allow file %s:\n' "$ALLOW_FILE"
-	file_hosts | sed 's/^/  /'
-	printf 'this run (--allow, PI_DOCKER_ALLOW):\n'
-	for host in $ALLOW; do printf '  %s\n' "$host"; done
-	printf 'Everything else can only be read.\n'
+	provider_hosts | sed 's/^auth://' | list_group "model provider" "($PROVIDERS)" 36
+	printf '\n'
+	file_hosts | list_group "allow file" "$ALLOW_FILE_SHORT" 32
+	printf '\n'
+	for host in $ALLOW; do printf '%s\n' "$host"; done |
+		list_group "this session" "(--allow, PI_DOCKER_ALLOW)" 33
+	printf '\n%s\n' "$(paint 1 2 "Everything else can only be read.")"
 }
 
 # shellcheck disable=SC2329 # Invoked by the exit trap
@@ -301,7 +339,8 @@ warn_unused_hosts() {
 		host="$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')"
 		grep -qF "\"host\": \"$host\"" "$log" || unused="$unused $host"
 	done
-	[ -z "$unused" ] || printf 'pi-docker: allowed but never used:%s\n' "$unused" >&2
+	[ -z "$unused" ] && return 0
+	printf '%s %s%s\n' "$(paint 2 33 "!")" "allowed but never used:" "$(paint 2 "33;1" "$unused")" >&2
 }
 
 write_tinyproxy_allow() {
@@ -410,7 +449,7 @@ create_gate() {
 		--env "PI_GATE_LEVEL=$LEVEL" \
 		--env "PI_GATE_PROVIDERS=$PROVIDERS" \
 		--env "PI_GATE_ALLOW=$ALLOW" \
-		--env "PI_GATE_ALLOW_FILE_HINT=${ALLOW_FILE/#$HOME/\~}" \
+		--env "PI_GATE_ALLOW_FILE_HINT=$ALLOW_FILE_SHORT" \
 		--env "PI_GATE_DLP=$DLP" \
 		--env "PI_GATE_CREDENTIAL_ENVS=$PASSED_ENVS" \
 		--env "PI_GATE_LOG=/var/log/pi-gate/$LOG_FILE" \

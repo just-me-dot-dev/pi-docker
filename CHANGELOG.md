@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.8.1
+
+- colour the output of `--list`, `--save` and the unused-host warning: hosts
+  by origin (provider, allow file, this session); no colour in pipes or with
+  `NO_COLOR`
+- show `~` for the home folder in paths
+
 ## v0.8.0
 
 - add the allow file, `~/.config/pi-docker/allow.txt`: hosts pi may send data
