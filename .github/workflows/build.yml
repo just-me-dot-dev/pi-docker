@@ -28,7 +28,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: ruff
-        run: uvx ruff check . && uvx ruff format --check .
+        run: uvx ruff@0.17.6 check . && uvx ruff@0.17.6 format --check .
 
       - name: Gate tests
         working-directory: proxy/gate
@@ -37,7 +37,7 @@ jobs:
       - name: PSScriptAnalyzer
         shell: pwsh
         run: |
-          Install-PSResource PSScriptAnalyzer -TrustRepository -Quiet
+          Install-PSResource PSScriptAnalyzer -Version 1.25.0 -TrustRepository -Quiet
           $issues = Invoke-ScriptAnalyzer -Path bin/pi-docker.ps1 -Severity Warning,Error
           $issues | Format-Table -AutoSize
           if ($issues) { exit 1 }
@@ -92,10 +92,40 @@ jobs:
       - name: Smoke test
         run: tests/smoke.sh
 
-      - name: Vulnerability scan
+      # The proxies are the security boundary and must have no fixable high
+      # findings. The agent runs any code in its own container anyway.
+      - name: Vulnerability scan, agent image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: pi-docker:latest
+          trivyignores: .trivyignore.yaml
           severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Vulnerability scan, level 1 proxy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: pi-docker-proxy:latest
+          trivyignores: .trivyignore.yaml
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Vulnerability scan, level 2 proxy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: pi-docker-gate:latest
+          trivyignores: .trivyignore.yaml
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Vulnerability scan, level 3 proxy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: pi-docker-guard:latest
+          trivyignores: .trivyignore.yaml
+          severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: "1"

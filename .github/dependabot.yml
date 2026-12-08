@@ -24,6 +24,15 @@ updates:
       python:
         patterns: ["*"]
 
+  # The pi release and its locked dependency tree
+  - package-ecosystem: npm
+    directory: /npm
+    schedule:
+      interval: weekly
+    groups:
+      npm:
+        patterns: ["*"]
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

@@ -10,15 +10,13 @@ FROM ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b10886893
 # Node.js LTS on Debian trixie, pinned by digest
 FROM node:24-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143
 
-# pi release to install, override with --build-arg PI_VERSION=x.y.z
-ARG PI_VERSION=1.8.0
-
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-# Tools the agent works with. pi uses the system rg and fdfind instead of
-# downloading its own copies.
+# Security updates of the base image, and the tools the agent works with. pi
+# uses the system rg and fdfind instead of downloading its own copies.
 # hadolint ignore=DL3008
 RUN apt-get update \
+	&& apt-get upgrade -y --no-install-recommends \
 	&& apt-get install -y --no-install-recommends \
 		bash \
 		ca-certificates \
@@ -34,8 +32,12 @@ RUN apt-get update \
 
 COPY --from=uv /uv /uvx /usr/local/bin/
 
-# Install pi globally as root, so the agent cannot modify its own code
-RUN npm install --global --omit=dev "@earendil-works/pi-coding-agent@${PI_VERSION}" \
+# Install pi as root, so the agent cannot modify its own code. The release
+# and its whole dependency tree are locked with hashes in npm/, and no
+# install scripts run.
+COPY npm/package.json npm/package-lock.json /opt/pi/
+RUN npm --prefix /opt/pi ci --omit=dev --ignore-scripts --no-audit --no-fund \
+	&& ln -s /opt/pi/node_modules/.bin/pi /usr/local/bin/pi \
 	&& npm cache clean --force \
 	&& rm -rf /root/.npm /tmp/*
 

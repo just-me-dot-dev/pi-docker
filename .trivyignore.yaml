@@ -1,0 +1,10 @@
+# Findings of the Trivy scan in CI that are not problems, each with the reason.
+secrets:
+  - id: private-key
+    paths:
+      - "**/site-packages/mitmproxy/certs.py"
+      - "**/site-packages/mitmproxy/__pycache__/certs.*.pyc"
+    statement: >-
+      A placeholder EC key with an all-zero private scalar that mitmproxy uses
+      to build a certificate chain. It is public in mitmproxy's source and
+      protects nothing.

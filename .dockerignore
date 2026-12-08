@@ -1,2 +1,4 @@
-# The Dockerfile copies nothing from the build context. Keep it empty.
+# The Dockerfile copies only the locked pi release. Keep everything else out.
 *
+!npm/package.json
+!npm/package-lock.json

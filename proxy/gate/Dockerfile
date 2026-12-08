@@ -16,20 +16,30 @@ FROM ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b10886893
 # Python on Debian trixie, pinned by digest
 FROM python:3.14-slim-trixie@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS gate
 
+# Security updates of the base image. pip and its bundled wheels are not
+# needed and only add vulnerable copies of other packages.
+RUN apt-get update \
+	&& apt-get upgrade -y --no-install-recommends \
+	&& rm -rf /var/lib/apt/lists/* \
+	&& python -m pip uninstall -y -q pip \
+	&& rm -rf /usr/local/lib/python3.*/ensurepip
+
 WORKDIR /opt/pi-gate
 ENV UV_PROJECT_ENVIRONMENT=/opt/pi-gate/.venv \
 	UV_COMPILE_BYTECODE=1 \
 	UV_LINK_MODE=copy \
 	UV_PYTHON_DOWNLOADS=never
 
-# Install the locked dependencies, then the addon itself. uv is mounted for
-# the build only and never ends up in the image.
+# Install the locked dependencies, then the addon itself. uv and its cache
+# are mounted for the build only and never end up in the image.
 COPY pyproject.toml uv.lock ./
 RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
+	--mount=type=cache,target=/root/.cache/uv \
 	uv sync --frozen --no-dev --no-install-project
 COPY pi_gate ./pi_gate
 COPY entry.py ./
 RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
+	--mount=type=cache,target=/root/.cache/uv \
 	uv sync --frozen --no-dev \
 	&& find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 
@@ -60,6 +70,7 @@ FROM gate AS guard
 # Add the classifier's libraries to the same environment
 USER 0:0
 RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
+	--mount=type=cache,target=/root/.cache/uv \
 	uv sync --frozen --no-dev --extra guard
 
 # pi-guard's classifier: ProtectAI DeBERTa v3 prompt injection v2 (Apache

@@ -77,7 +77,8 @@ pi-docker            # exactly like pi, but contained
 - **Resource limits.** Memory, process and optional CPU limits.
 - **Privacy defaults.** pi's install report and version check are turned off.
 - **Cross-platform.** macOS, Linux and Windows, with Docker or Podman.
-- **Reproducible.** Base images pinned by digest, pi pinned by version,
+- **Reproducible.** Base images pinned by digest, pi and its whole
+  dependency tree locked with hashes and installed without install scripts,
   multi-arch (amd64 and arm64), built locally from source.
 
 ### What the container sees
@@ -551,16 +552,21 @@ pi-docker --mount-ro ~/.agents/skills
 
 ### pi version and updates
 
-The image never updates itself. To change the pi version, rebuild:
+The image never updates itself. The pi release and every package it
+depends on are locked with their hashes in
+[`npm/package-lock.json`](npm/package-lock.json); the build installs exactly
+that tree and runs no install scripts. To change the pi version, edit
+[`npm/package.json`](npm/package.json), update the lock and rebuild:
 
 ```sh
-pi-docker --build                                 # the pinned default version
-pi-docker --build --build-arg PI_VERSION=1.8.0    # a specific version
-pi-docker --build --no-cache                      # refresh all layers
+(cd npm && npm install --package-lock-only --omit=dev)
+pi-docker --build                 # the locked version
+pi-docker --build --no-cache      # also pull the latest security updates
 ```
 
-Base images are pinned by digest in the [`Dockerfile`](Dockerfile), and
-Dependabot proposes updates.
+Base images are pinned by digest in the Dockerfiles, the builds apply the
+distribution's security updates, and Dependabot proposes updates for the
+images, the npm lock, the Python lock and the CI actions.
 
 ### Extending the image
 

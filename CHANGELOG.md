@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.10.8
+
+- security: lock pi's whole dependency tree with hashes in `npm/` and
+  install it with `npm ci --ignore-scripts`; the build resolved about 120
+  packages anew each time and ran their install scripts as root. The
+  `PI_VERSION` build argument is gone: edit `npm/package.json` instead
+- security: apply the distribution's security updates in every image, and
+  remove pip from the proxy image; this fixes high OpenSSL, tar, zstd,
+  urllib3 and msgpack findings
+- scan all four images in CI, and fail on fixable high findings in the
+  proxies; `.trivyignore.yaml` documents the one finding that is not a
+  problem
+- keep uv's download cache out of the proxy images
+- pin ruff and PSScriptAnalyzer in CI, and let Dependabot update the npm
+  lock
+
 ## v0.10.7
 
 - security: show a session only its own project's sessions; every session
