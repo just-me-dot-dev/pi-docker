@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.9.0
+
+- add `~/.config/pi-docker/mounts.txt`: paths that are always mounted
+  read-only, for instructions and skills that live outside the project
+
 ## v0.8.1
 
 - colour the output of `--list`, `--save` and the unused-host warning: hosts

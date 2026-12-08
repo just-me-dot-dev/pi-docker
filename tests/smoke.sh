@@ -117,6 +117,18 @@ in_container "curl -s -m 10 --data x https://other.example.org" |
 	grep -q 'allow.txt, which applies at once' || fail "the refusal does not name the allow file"
 rm "$PI_DOCKER_CONFIG_DIR/allow.txt"
 
+# Check the mounts file: a listed path appears read-only, a missing one is
+# skipped with a note
+REAL_WORK="$(cd "$WORK" && pwd -P)"
+mkdir -p "$REAL_WORK/shared"
+echo "shared rules" >"$REAL_WORK/shared/RULES.md"
+printf '# shared\n%s\n%s\n' "$REAL_WORK/shared" "$REAL_WORK/missing" >"$PI_DOCKER_CONFIG_DIR/mounts.txt"
+MOUNTED="$(in_container "cat $REAL_WORK/shared/RULES.md; touch $REAL_WORK/shared/x")"
+case "$MOUNTED" in *"shared rules"*) ;; *) fail "mounts.txt: path not mounted" ;; esac
+case "$MOUNTED" in *"Read-only"*) ;; *) fail "mounts.txt: path not read-only" ;; esac
+case "$MOUNTED" in *"no such path, skipped"*) ;; *) fail "mounts.txt: missing path not reported" ;; esac
+rm "$PI_DOCKER_CONFIG_DIR/mounts.txt"
+
 # Check level 2: a foreign key for the provider is refused
 FOREIGN="sk-ant-api03-$(printf 'evil%.0s' 1 2 3 4 5 6 7 8)"
 in_container "curl -s -m 10 -H 'x-api-key: $FOREIGN' https://api.anthropic.com/v1/files" |

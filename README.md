@@ -440,6 +440,25 @@ pi-docker --env ANTHROPIC_API_KEY
 
 ## Customization
 
+### Shared instructions and skills
+
+pi only sees the project folder. Instructions or skills that live elsewhere,
+such as an `AGENTS.md` for all your projects, are missing in the container.
+List what should always be mounted, read-only, in
+`~/.config/pi-docker/mounts.txt`, one path per line:
+
+```text
+~/notes/AGENTS.md
+~/notes/skills
+```
+
+Then point pi at them in `~/.pi-docker/agent/settings.json`, because the
+container has its own state folder (`"skills": ["/Users/me/notes/skills"]`,
+see below). A parent folder's `AGENTS.md` is found when the file is mounted at
+its real path. Mount only what pi needs: a whole notes folder would show pi
+every project in it. Paths that are missing are skipped with a note, and
+`--mount-ro PATH` does the same for a single run.
+
 ### Settings, skills and prompts
 
 The container has its own pi state directory, `~/.pi-docker/agent`, which is

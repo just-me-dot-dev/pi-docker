@@ -100,6 +100,7 @@ container with the same rights as the agent.
 | `--unsafe-git` | The agent can install git hooks that run on your host. |
 | `--open-network`, `--level 0` | The agent can reach and upload to any host. |
 | `--allow HOST` | The agent can send data to `HOST`. |
+| `mounts.txt` | Every listed path is readable by the agent, and so by your model provider. |
 | `--env NAME` | The agent can read the value. |
 | `--mount-ro PATH` | The agent can read and upload the path. |
 | `PI_DOCKER_HOME=~/.pi` | The agent can change your host pi config. Never do this. |

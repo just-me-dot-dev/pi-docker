@@ -80,6 +80,7 @@ Wrapper options:
                      uses an open network, because the browser must reach pi
   --shell            Start bash in the container instead of pi
   --mount-ro PATH    Mount PATH read-only at the same path (repeatable)
+                     (always-mounted paths go in ~/.config/pi-docker/mounts.txt)
   --env NAME         Pass the host variable NAME into the container (repeatable)
   --unsafe-git       Do not mount .git/hooks and .git/config read-only
   --help             Show this help
@@ -215,6 +216,34 @@ build_image() {
 		"$ENGINE" build --target guard --tag "$GUARD_IMAGE" "$@" "$(host_path "$dir/proxy/gate")"
 	fi
 	exit 0
+}
+
+add_ro_mount() {
+	# Mount a file or folder read-only at the same path in the container
+	local path
+	path="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"
+	EXTRA_ARGS+=(--mount "$(bind_mount "$path" "$(container_path "$path")" ro)")
+}
+
+add_config_mounts() {
+	# Mount every path of the mounts file read-only. A line is a path, ~ is
+	# your home folder; comments and missing paths are skipped with a note.
+	local file="$CONFIG_DIR/mounts.txt" line path
+	[ -f "$file" ] || return 0
+	while IFS= read -r line; do
+		line="$(printf '%s' "${line%%#*}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+		[ -n "$line" ] || continue
+		case "$line" in
+		"$TILDE") path="$HOME" ;;
+		"$TILDE"/*) path="$HOME/${line#"$TILDE"/}" ;;
+		*) path="$line" ;;
+		esac
+		if [ -e "$path" ]; then
+			add_ro_mount "$path"
+		else
+			printf 'pi-docker: mounts.txt: no such path, skipped: %s\n' "$path" >&2
+		fi
+	done <"$file"
 }
 
 valid_host() {
@@ -571,8 +600,7 @@ while [ $# -gt 0 ]; do
 	--mount-ro)
 		[ $# -ge 2 ] || die "--mount-ro needs a path"
 		[ -e "$2" ] || die "no such path: $2"
-		path="$(cd "$(dirname "$2")" && pwd -P)/$(basename "$2")"
-		EXTRA_ARGS+=(--mount "$(bind_mount "$path" "$(container_path "$path")" ro)")
+		add_ro_mount "$2"
 		shift
 		;;
 	--env)
@@ -694,6 +722,9 @@ if [ "$LOGIN" -eq 1 ]; then
 	done
 	EXTRA_ARGS+=(--env PI_OAUTH_CALLBACK_HOST=0.0.0.0)
 fi
+
+# Mount the paths of the mounts file read-only
+add_config_mounts
 
 # Optional limits and interactive mode
 [ -z "$CPUS" ] || EXTRA_ARGS+=(--cpus "$CPUS")
