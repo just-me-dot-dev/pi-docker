@@ -129,6 +129,24 @@ case "$MOUNTED" in *"Read-only"*) ;; *) fail "mounts.txt: path not read-only" ;;
 case "$MOUNTED" in *"no such path, skipped"*) ;; *) fail "mounts.txt: missing path not reported" ;; esac
 rm "$PI_DOCKER_CONFIG_DIR/mounts.txt"
 
+# Check writable mounts: "rw" in the mounts file writes through to the host,
+# the rest stays read-only, and dangerous paths are refused
+mkdir -p "$REAL_WORK/vault/projects"
+echo "- one" >"$REAL_WORK/vault/projects/project.md"
+echo "other" >"$REAL_WORK/vault/other.md"
+printf 'ro %s/vault\nrw %s/vault/projects/{project}.md\n' "$REAL_WORK" "$REAL_WORK" >"$PI_DOCKER_CONFIG_DIR/mounts.txt"
+cd "$WORK" && mkdir -p project && cd project && git init -q
+RW="$(in_container "echo '- two' >>$REAL_WORK/vault/projects/project.md; echo x >>$REAL_WORK/vault/other.md")"
+cd "$WORK/project"
+grep -qx -- '- two' "$REAL_WORK/vault/projects/project.md" || fail "mounts.txt: rw path not writable"
+case "$RW" in *"Read-only"*) ;; *) fail "mounts.txt: ro path in the same folder writable" ;; esac
+[ "$(cat "$REAL_WORK/vault/other.md")" = other ] || fail "mounts.txt: ro path was changed"
+rm "$PI_DOCKER_CONFIG_DIR/mounts.txt"
+for unsafe in "$HOME" "$HOME/.pi-docker" /; do
+	REFUSED="$("$WRAPPER" --mount-rw "$unsafe" -- --version 2>&1 || true)"
+	case "$REFUSED" in *"refusing a writable mount"*) ;; *) fail "--mount-rw accepts $unsafe" ;; esac
+done
+
 # Check level 2: a foreign key for the provider is refused
 FOREIGN="sk-ant-api03-$(printf 'evil%.0s' 1 2 3 4 5 6 7 8)"
 in_container "curl -s -m 10 -H 'x-api-key: $FOREIGN' https://api.anthropic.com/v1/files" |

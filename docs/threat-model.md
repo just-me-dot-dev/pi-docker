@@ -101,6 +101,7 @@ container with the same rights as the agent.
 | `--open-network`, `--level 0` | The agent can reach and upload to any host. |
 | `--allow HOST` | The agent can send data to `HOST`. |
 | `mounts.txt` | Every listed path is readable by the agent, and so by your model provider. |
+| `rw` in `mounts.txt`, `--mount-rw` | The agent can change those files. Anything your unsandboxed tools later read from them, notes included, can carry an injection into those sessions. Commits stay on you: `.git` is never mounted writable. |
 | `--env NAME` | The agent can read the value. |
 | `--mount-ro PATH` | The agent can read and upload the path. |
 | `PI_DOCKER_HOME=~/.pi` | The agent can change your host pi config. Never do this. |

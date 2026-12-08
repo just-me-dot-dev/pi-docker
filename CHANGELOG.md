@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.10.0
+
+- let `mounts.txt` lines start with `ro` (default) or `rw`, and use
+  `{project}` for the name of the current folder
+- add `--mount-rw PATH` for a single run
+- refuse writable mounts of `/`, your home folder, `~/.pi`, `~/.pi-docker`,
+  `~/.ssh`, `~/.config/pi-docker` and anything in a `.git` folder
+
 ## v0.9.0
 
 - add `~/.config/pi-docker/mounts.txt`: paths that are always mounted

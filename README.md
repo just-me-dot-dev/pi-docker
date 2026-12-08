@@ -452,6 +452,23 @@ List what should always be mounted, read-only, in
 ~/notes/skills
 ```
 
+A line may start with `ro` (the default) or `rw`, and `{project}` stands for
+the name of the folder you started pi in. That lets a project write to its own
+note and nothing else:
+
+```text
+ro ~/notes
+rw ~/notes/projects/{project}.md
+rw ~/notes/log.md
+```
+
+Only paths that exist are mounted. Single files are written in place, so pi's
+edit and write tools work; tools that replace a file through a temporary file,
+such as `sed -i`, need a writable folder instead. `--mount-rw PATH` mounts a
+path writable for one run. pi-docker refuses writable mounts of `/`, your home
+folder, `~/.pi`, `~/.pi-docker`, `~/.ssh`, its own config and `.git` folders:
+whatever the agent can write there, a later unsandboxed tool may run.
+
 Then point pi at them in `~/.pi-docker/agent/settings.json`, because the
 container has its own state folder (`"skills": ["/Users/me/notes/skills"]`,
 see below). A parent folder's `AGENTS.md` is found when the file is mounted at

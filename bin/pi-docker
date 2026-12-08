@@ -80,7 +80,9 @@ Wrapper options:
                      uses an open network, because the browser must reach pi
   --shell            Start bash in the container instead of pi
   --mount-ro PATH    Mount PATH read-only at the same path (repeatable)
-                     (always-mounted paths go in ~/.config/pi-docker/mounts.txt)
+  --mount-rw PATH    Mount PATH read-write at the same path (repeatable)
+                     (paths that are always mounted go in
+                     ~/.config/pi-docker/mounts.txt, "ro" or "rw" first)
   --env NAME         Pass the host variable NAME into the container (repeatable)
   --unsafe-git       Do not mount .git/hooks and .git/config read-only
   --help             Show this help
@@ -218,28 +220,64 @@ build_image() {
 	exit 0
 }
 
-add_ro_mount() {
-	# Mount a file or folder read-only at the same path in the container
-	local path
-	path="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"
-	EXTRA_ARGS+=(--mount "$(bind_mount "$path" "$(container_path "$path")" ro)")
+refuse_rw_mount() {
+	# Refuse writable mounts that would hand the agent your home folder, your
+	# pi configuration or git metadata that runs code on the host
+	local path="$1"
+	case "$path" in
+	/ | "$HOME" | "$HOME"/.pi | "$HOME"/.pi/* | "$HOME"/.pi-docker | "$HOME"/.pi-docker/* | \
+		"$HOME"/.ssh | "$HOME"/.ssh/* | "$HOME"/.config/pi-docker | "$HOME"/.config/pi-docker/* | \
+		*/.git | */.git/*)
+		die "refusing a writable mount of $path: the agent could use it to run code on your host"
+		;;
+	esac
+}
+
+add_mount() {
+	# Mount a file or folder at the same path in the container: read-only,
+	# or read-write when the second argument is "rw"
+	local path mode="${2:-ro}"
+	if [ "$1" = / ]; then
+		path=/
+	else
+		path="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"
+	fi
+	if [ "$mode" = rw ]; then
+		refuse_rw_mount "$path"
+		EXTRA_ARGS+=(--mount "$(bind_mount "$path" "$(container_path "$path")")")
+	else
+		EXTRA_ARGS+=(--mount "$(bind_mount "$path" "$(container_path "$path")" ro)")
+	fi
 }
 
 add_config_mounts() {
-	# Mount every path of the mounts file read-only. A line is a path, ~ is
-	# your home folder; comments and missing paths are skipped with a note.
-	local file="$CONFIG_DIR/mounts.txt" line path
+	# Mount every path of the mounts file. A line is an optional "ro" or "rw"
+	# and a path; ~ is your home folder and {project} the name of the current
+	# folder. Comments and missing paths are skipped, the latter with a note.
+	local file="$CONFIG_DIR/mounts.txt" line mode path project
 	[ -f "$file" ] || return 0
+	project="$(basename "$CWD")"
 	while IFS= read -r line; do
 		line="$(printf '%s' "${line%%#*}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
 		[ -n "$line" ] || continue
+
+		# Split the mode from the path
+		mode=ro
+		case "$line" in
+		"ro "*) line="${line#ro }" ;;
+		"rw "*) mode=rw; line="${line#rw }" ;;
+		esac
+		line="$(printf '%s' "$line" | sed 's/^[[:space:]]*//')"
+
+		# Expand ~ and {project}
 		case "$line" in
 		"$TILDE") path="$HOME" ;;
 		"$TILDE"/*) path="$HOME/${line#"$TILDE"/}" ;;
 		*) path="$line" ;;
 		esac
+		path="${path//\{project\}/$project}"
 		if [ -e "$path" ]; then
-			add_ro_mount "$path"
+			add_mount "$path" "$mode"
 		else
 			printf 'pi-docker: mounts.txt: no such path, skipped: %s\n' "$path" >&2
 		fi
@@ -600,7 +638,13 @@ while [ $# -gt 0 ]; do
 	--mount-ro)
 		[ $# -ge 2 ] || die "--mount-ro needs a path"
 		[ -e "$2" ] || die "no such path: $2"
-		add_ro_mount "$2"
+		add_mount "$2" ro
+		shift
+		;;
+	--mount-rw)
+		[ $# -ge 2 ] || die "--mount-rw needs a path"
+		[ -e "$2" ] || die "no such path: $2"
+		add_mount "$2" rw
 		shift
 		;;
 	--env)
