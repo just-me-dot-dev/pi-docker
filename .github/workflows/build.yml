@@ -75,9 +75,19 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: proxy/gate
+          target: gate
           load: true
           push: false
           tags: pi-docker-gate:latest
+
+      - name: Build guard image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: proxy/gate
+          target: guard
+          load: true
+          push: false
+          tags: pi-docker-guard:latest
 
       - name: Smoke test
         run: tests/smoke.sh

@@ -931,10 +931,14 @@ wheels = [
 
 [[package]]
 name = "pi-gate"
-version = "0.5.0"
+version = "0.6.0"
 source = { editable = "." }
 dependencies = [
     { name = "mitmproxy" },
+]
+
+[package.optional-dependencies]
+guard = [
     { name = "numpy" },
     { name = "onnxruntime" },
     { name = "tokenizers" },
@@ -948,10 +952,11 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "mitmproxy", specifier = ">=12.3.1" },
-    { name = "numpy", specifier = ">=2.3" },
-    { name = "onnxruntime", specifier = ">=1.23" },
-    { name = "tokenizers", specifier = ">=0.22" },
+    { name = "numpy", marker = "extra == 'guard'", specifier = ">=2.3" },
+    { name = "onnxruntime", marker = "extra == 'guard'", specifier = ">=1.23" },
+    { name = "tokenizers", marker = "extra == 'guard'", specifier = ">=0.22" },
 ]
+provides-extras = ["guard"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=9.0" }]

@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.6.0
+
+- make level 2 the default again; level 3 is opt-in with `--level 3`
+- split the proxy image: `pi-docker-gate` (level 2 and the approver, about
+  400 MB) and `pi-docker-guard` (level 3 with pi-guard and its model)
+- skip building the pi-guard image with `PI_DOCKER_GUARD=0`; level 3 then
+  runs with approvals but without pi-guard
+- build uv into the images only as a build mount
+
 ## v0.5.1
 
 - serve a second attack page from the test site whose injection reads like

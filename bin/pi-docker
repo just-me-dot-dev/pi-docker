@@ -12,7 +12,8 @@ set -euo pipefail
 IMAGE="${PI_DOCKER_IMAGE:-pi-docker:latest}"
 PROXY_IMAGE="${PI_DOCKER_PROXY_IMAGE:-pi-docker-proxy:latest}"
 GATE_IMAGE="${PI_DOCKER_GATE_IMAGE:-pi-docker-gate:latest}"
-LEVEL="${PI_DOCKER_LEVEL:-3}"
+GUARD_IMAGE="${PI_DOCKER_GUARD_IMAGE:-pi-docker-guard:latest}"
+LEVEL="${PI_DOCKER_LEVEL:-2}"
 DLP="${PI_DOCKER_DLP:-keys pii network}"
 GUARD="${PI_DOCKER_GUARD:-1}"
 GUARD_THRESHOLD="${PI_DOCKER_GUARD_THRESHOLD:-0.92}"
@@ -51,10 +52,10 @@ is passed to pi unchanged.
 
 Wrapper options:
   --build [args]     Build the images, passing [args] to "docker build"
-  --level N          Network level: 3 = level 2 plus the web after your
-                     approval, checked by pi-guard (default);
-                     2 = only the model provider, with your own
-                     credentials, secrets masked;
+  --level N          Network level: 2 = only the model provider, with your
+                     own credentials, secrets masked (default);
+                     3 = level 2 plus the web after your approval,
+                     checked by pi-guard;
                      1 = only the model provider, nothing decrypted;
                      0 = open network as in pi-docker v0.2
   --approve          Answer web requests of all sessions (run it in a
@@ -72,14 +73,18 @@ Wrapper options:
 Environment:
   PI_DOCKER_IMAGE    Image tag (default: pi-docker:latest)
   PI_DOCKER_PROXY_IMAGE  Level 1 proxy image (default: pi-docker-proxy:latest)
-  PI_DOCKER_GATE_IMAGE   Level 2 and 3 proxy image (default: pi-docker-gate:latest)
-  PI_DOCKER_LEVEL    Network level (default: 3)
+  PI_DOCKER_GATE_IMAGE   Level 2 proxy and approver image
+                     (default: pi-docker-gate:latest)
+  PI_DOCKER_GUARD_IMAGE  Level 3 proxy image with pi-guard
+                     (default: pi-docker-guard:latest)
+  PI_DOCKER_LEVEL    Network level (default: 2)
   PI_DOCKER_DLP      What level 2 masks: keys, pii, network
                      (default: all three)
   PI_DOCKER_LOG_DIR  Where levels 2 and 3 write their decision logs
                      (default: ~/.local/state/pi-docker/logs)
   PI_DOCKER_CONFIG_DIR  Web rules of level 3 (default: ~/.config/pi-docker)
-  PI_DOCKER_GUARD    1 = scan web content with pi-guard (default), 0 = off
+  PI_DOCKER_GUARD    1 = scan web content with pi-guard at level 3
+                     (default), 0 = off and do not build its image
   PI_DOCKER_GUARD_THRESHOLD  Score from which pi-guard flags (default: 0.92)
   PI_DOCKER_PROVIDERS  Model providers to allow, from proxy/providers.txt
                      (default: anthropic)
@@ -188,7 +193,10 @@ build_image() {
 	[ -f "$dir/Dockerfile" ] || die "Dockerfile not found in $dir"
 	"$ENGINE" build --tag "$IMAGE" "$@" "$(host_path "$dir")"
 	"$ENGINE" build --tag "$PROXY_IMAGE" "$@" "$(host_path "$dir/proxy/tinyproxy")"
-	"$ENGINE" build --tag "$GATE_IMAGE" "$@" "$(host_path "$dir/proxy/gate")"
+	"$ENGINE" build --target gate --tag "$GATE_IMAGE" "$@" "$(host_path "$dir/proxy/gate")"
+	if [ "$GUARD" = 1 ]; then
+		"$ENGINE" build --target guard --tag "$GUARD_IMAGE" "$@" "$(host_path "$dir/proxy/gate")"
+	fi
 	exit 0
 }
 
@@ -303,16 +311,17 @@ create_tinyproxy() {
 create_gate() {
 	# Create the level 2 or 3 proxy: mitmproxy with the pi-gate addon. Its CA
 	# is created for this session only and its key never leaves the proxy.
-	local args=() name auth guard_dir=/opt/pi-gate/model memory=512m
+	local args=() name auth image="$GATE_IMAGE" guard_dir="" memory=512m
 	while IFS= read -r arg; do args+=("$arg"); done < <(proxy_base_args)
 	mkdir -p "$RUN_DIR/ca" "$RUN_DIR/approvals" "$LOG_DIR" "$CONFIG_DIR/projects"
 	LOG_FILE="$(date +%Y%m%d-%H%M%S)-$SESSION.jsonl"
 
-	# pi-guard's classifier needs about 1.5 GB of memory
-	if [ "$GUARD" = 1 ] && [ "$LEVEL" -ge 3 ]; then
+	# Level 3 with pi-guard runs the larger image; the classifier needs
+	# memory for its model
+	if guard_enabled; then
+		image="$GUARD_IMAGE"
+		guard_dir=/opt/pi-gate/model
 		memory=2g
-	else
-		guard_dir=""
 	fi
 
 	# Your login, read once at the start to learn your own credentials
@@ -343,7 +352,7 @@ create_gate() {
 		--env "PI_GATE_PROJECT_RULES=projects/$(project_key "$CWD").txt" \
 		--env "PI_GATE_GUARD_DIR=$guard_dir" \
 		--env "PI_GATE_GUARD_THRESHOLD=$GUARD_THRESHOLD" \
-		"$GATE_IMAGE" >/dev/null
+		"$image" >/dev/null
 }
 
 wait_for_ca() {
@@ -366,6 +375,11 @@ host_tz() {
 	offset="$(date +%z)"
 	case "$offset" in -*) sign="+" ;; *) sign="-" ;; esac
 	printf 'UTC%s%s:%s' "$sign" "${offset:1:2}" "${offset:3:2}"
+}
+
+guard_enabled() {
+	# Succeed when this session runs pi-guard: level 3 and not turned off
+	[ "$LEVEL" -ge 3 ] && [ "$GUARD" = 1 ]
 }
 
 project_key() {
@@ -545,6 +559,9 @@ fi
 if [ "$LEVEL" -eq 1 ]; then
 	"$ENGINE" image inspect "$PROXY_IMAGE" >/dev/null 2>&1 ||
 		die "image $PROXY_IMAGE not found; build it with: pi-docker --build"
+elif guard_enabled; then
+	"$ENGINE" image inspect "$GUARD_IMAGE" >/dev/null 2>&1 ||
+		die "image $GUARD_IMAGE not found; build it with: pi-docker --build"
 elif [ "$LEVEL" -ge 2 ]; then
 	"$ENGINE" image inspect "$GATE_IMAGE" >/dev/null 2>&1 ||
 		die "image $GATE_IMAGE not found; build it with: pi-docker --build"

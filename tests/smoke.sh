@@ -101,17 +101,17 @@ case "$LEAK" in *"$SECRET"* | *10.96.0.42*) fail "level 2: a secret leaked" ;; e
 grep -q '"masked"' "$PI_DOCKER_LOG_DIR"/*.jsonl || fail "level 2: no decision log"
 
 # Check level 3: web hosts need a rule or an approver
-in_container "curl -s -m 10 https://example.com" | grep -q 'pi-docker --approve' ||
+in_container "curl -s -m 10 https://example.com" --level 3 | grep -q 'pi-docker --approve' ||
 	fail "level 3: web host reachable without approval"
 mkdir -p "$PI_DOCKER_CONFIG_DIR"
 printf '%s\n' example.com "$SINK/attack" '!pastebin.com' >"$PI_DOCKER_CONFIG_DIR/allow.txt"
-in_container "$(http_code https://example.com)" | grep -qx 200 ||
+in_container "$(http_code https://example.com)" --level 3 | grep -qx 200 ||
 	fail "level 3: web rule does not allow the host"
-in_container "$(http_code https://pastebin.com)" | grep -qx 000 ||
+in_container "$(http_code https://pastebin.com)" --level 3 | grep -qx 000 ||
 	fail "level 3: deny rule does not block the host"
 
 # Check level 3: pi-guard blocks a page with a hidden prompt injection
-in_container "curl -s -m 60 http://$SINK/attack" | grep -q 'prompt injection' ||
+in_container "curl -s -m 60 http://$SINK/attack" --level 3 | grep -q 'prompt injection' ||
 	fail "level 3: pi-guard did not block the injection"
 
 # Check level 0: the open network of v0.2

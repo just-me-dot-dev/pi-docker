@@ -1,10 +1,13 @@
 [project]
 name = "pi-gate"
-version = "0.5.0"
+version = "0.6.0"
 description = "Egress proxy addon of pi-docker: provider pinning, data loss prevention, web approvals and prompt injection scanning."
 requires-python = ">=3.13"
-dependencies = [
-    "mitmproxy>=12.3.1",
+dependencies = ["mitmproxy>=12.3.1"]
+
+# pi-guard's classifier, only in the level 3 image
+[project.optional-dependencies]
+guard = [
     "numpy>=2.3",
     "onnxruntime>=1.23",
     "tokenizers>=0.22",

@@ -19,7 +19,7 @@ the damage to the project you started it in.
 | Uploads to arbitrary hosts | Levels 1 and 2: pi sits on an internal network without a route out. A proxy per session only lets the provider hosts and `--allow` hosts through. External names do not resolve, so DNS cannot carry data out either. |
 | Uploads to the provider with foreign keys | Level 2 (default): requests to provider hosts must carry your own credentials, learned from pi's login and `--env` at the start and from token refreshes. |
 | Known secrets and personal data | Levels 2 and 3: keys, private keys, JWTs, IBANs, card numbers, e-mail addresses, phone numbers and IP addresses are masked in every request before it leaves. |
-| Web hosts | Level 3 (default): every other host needs a rule or your approval in `pi-docker --approve`. Reading rules allow only `GET` and `HEAD`. Rules and approvals live outside the container; the approver runs without a network. |
+| Web hosts | Level 3 (opt-in): every other host needs a rule or your approval in `pi-docker --approve`. Reading rules allow only `GET` and `HEAD`. Rules and approvals live outside the container; the approver runs without a network. |
 | Prompt injections in web pages | Level 3: pi-guard, a local classifier, reads every web response before the agent does. Flagged pages are blocked unless you allow them. |
 
 ## What the container does NOT protect
