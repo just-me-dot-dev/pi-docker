@@ -66,8 +66,10 @@ pi-docker            # exactly like pi, but contained
   e-mail addresses, phone numbers and IP addresses before they leave.
 - **Prompt injection scanner (opt-in).** At level 3, a local classifier
   (pi-guard) reads every page before pi does.
-- **Git hook protection.** `.git/hooks` and `.git/config` are read-only, so
-  the agent cannot make git on your host run code.
+- **Git protection.** `.git/hooks` and `.git/config` are read-only and `.git`
+  cannot be swapped out. When a session starts and ends, pi-docker checks
+  the git metadata of the project for anything that would make git on your
+  host run code, and moves it into a quarantine folder.
 - **Resource limits.** Memory, process and optional CPU limits.
 - **Privacy defaults.** pi's install report and version check are turned off.
 - **Cross-platform.** macOS, Linux and Windows, with Docker or Podman.
@@ -196,7 +198,7 @@ pi-docker --shell                          # bash in the container, for debuggin
 | `--shell` | Start `bash` in the container instead of pi. |
 | `--mount-ro PATH` | Also mount `PATH` read-only, at the same path. Repeatable. |
 | `--env NAME` | Pass the host variable `NAME` into the container. Repeatable. Skipped with a warning when it is not set. |
-| `--unsafe-git` | Do not protect `.git/hooks` and `.git/config`. |
+| `--unsafe-git` | Do not protect `.git` and do not check it for planted code. |
 | `--help` | Show the wrapper help. |
 
 > [!NOTE]
@@ -467,9 +469,13 @@ rw ~/notes/log.md
 Only paths that exist are mounted. Single files are written in place, so pi's
 edit and write tools work; tools that replace a file through a temporary file,
 such as `sed -i`, need a writable folder instead. `--mount-rw PATH` mounts a
-path writable for one run. pi-docker refuses writable mounts of `/`, your home
-folder, `~/.pi`, `~/.pi-docker`, `~/.ssh`, its own config and `.git` folders:
-whatever the agent can write there, a later unsandboxed tool may run.
+path writable for one run. pi-docker refuses writable mounts of your home
+folder and every folder above it, of credentials (`~/.ssh`, `~/.aws`,
+`~/.gnupg`, `~/.config/gh`, ...), shell startup files, autostart folders,
+`~/.pi`, its own state and config, and of anything that is or holds a git
+repository: whatever the agent can write there, a later unsandboxed tool may
+run. A path is checked after its symlinks are resolved, and case is ignored,
+as on macOS. The same rules refuse such a folder as the working directory.
 
 Then point pi at them in `~/.pi-docker/agent/settings.json`, because the
 container has its own state folder (`"skills": ["/Users/me/notes/skills"]`,
@@ -632,6 +638,29 @@ expose SSH keys and credentials, so it is refused. `cd` into a project first.
 `.git/config` is read-only on purpose, so the agent cannot set hooks or
 filters that run on your host. Run that `git config` or `git remote` command on
 the host, or start with `--unsafe-git` if you accept the risk.
+</details>
+
+<details>
+<summary><code>git metadata of this project changed</code></summary>
+
+Something added a hook, a git directory redirect (`commondir`), a symlink or a
+config key that runs a command (`core.fsmonitor`, `core.pager`, a filter
+driver, ...) to the project's git metadata: to a nested repository, a
+submodule or a worktree. Git on your host would run it, for example when
+your shell prompt calls `git status`. pi-docker checks when a session starts
+and ends, lists what it found and moves it to
+`~/.local/state/pi-docker/quarantine` unless you answer `y`. Answer `y` only
+for changes you made yourself; to restore an item later, move it back from
+the quarantine folder. The first session in a project trusts the hooks that
+are already there.
+</details>
+
+<details>
+<summary><code>.git is a symlink</code> or <code>.git/hooks is a symlink</code></summary>
+
+The engine would mount the target of the link into the container, wherever
+it points. Replace the link with the real folder, remove it, or start with
+`--unsafe-git`.
 </details>
 
 <details>

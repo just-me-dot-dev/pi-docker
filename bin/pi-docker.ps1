@@ -19,6 +19,10 @@ $StateDir = if ($env:PI_DOCKER_HOME) { $env:PI_DOCKER_HOME } else { Join-Path $H
 $Memory = if ($env:PI_DOCKER_MEMORY) { $env:PI_DOCKER_MEMORY } else { '4g' }
 $Pids = if ($env:PI_DOCKER_PIDS) { $env:PI_DOCKER_PIDS } else { '1024' }
 $Cpus = $env:PI_DOCKER_CPUS
+$StateRoot = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'pi-docker' } else { Join-Path $HOME '.local/state/pi-docker' }
+$GitSigDir = Join-Path $StateRoot 'git'
+$QuarantineDir = Join-Path $StateRoot 'quarantine'
+$ProtectedGit = ''
 
 # Fixed values of the image
 $ContainerHome = '/home/pi'
@@ -117,14 +121,50 @@ function Format-BindMount([string]$Source, [string]$Target, [switch]$ReadOnly) {
 	return $value
 }
 
+function Test-Within([string]$Path, [string]$Parent) {
+	<#
+	.SYNOPSIS
+		Returns true when Path is Parent or lies below it, ignoring case.
+	#>
+	$p = $Path.Replace('/', '\').TrimEnd('\')
+	$q = $Parent.Replace('/', '\').TrimEnd('\')
+	return ($p -ieq $q) -or $p.StartsWith("$q\", [StringComparison]::OrdinalIgnoreCase)
+}
+
+function Get-ProtectedPath {
+	<#
+	.SYNOPSIS
+		Returns the host paths the agent must never see writable: credentials,
+		shell and PowerShell profiles, autostart folders and pi-docker's state.
+	#>
+	$names = @('.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.netrc', '.gitconfig',
+		'.git-credentials', '.config/git', '.config/gh', '.config/gcloud', '.config/pi-docker',
+		'.pi', '.pi-docker', '.bashrc', '.bash_profile', '.profile', '.zshrc', '.local/bin', 'bin',
+		'Documents/WindowsPowerShell', 'Documents/PowerShell')
+	$paths = @($names | ForEach-Object { Join-Path $HOME $_ })
+	if ($env:APPDATA) {
+		$paths += Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup'
+		$paths += Join-Path $env:APPDATA 'gcloud'
+	}
+	return $paths + @($StateDir, $StateRoot)
+}
+
 function Test-Workspace([string]$Cwd) {
 	<#
 	.SYNOPSIS
 		Refuses working directories that would expose too much or clash.
 	#>
-	$homeDir = (Resolve-Path $HOME).ProviderPath.TrimEnd('\', '/')
-	if ($Cwd.TrimEnd('\', '/') -eq $homeDir) {
-		Write-Failure 'refusing to mount your home directory; cd into a project first'
+	$homeDir = (Resolve-Path $HOME).ProviderPath
+	if (Test-Within $homeDir $Cwd) {
+		Write-Failure 'refusing to mount your home directory or a folder above it; cd into a project first'
+	}
+	if ((Get-Item -LiteralPath $Cwd -Force).LinkType) {
+		Write-Failure "the working directory is a link; cd into its target: $Cwd"
+	}
+	foreach ($path in Get-ProtectedPath) {
+		if ((Test-Within $Cwd $path) -or (Test-Within $path $Cwd)) {
+			Write-Failure "refusing to mount ${Cwd}: it touches $path, which the agent could use to run code on your host"
+		}
 	}
 	$target = ConvertTo-ContainerPath $Cwd
 	if ($target -match '^/[a-z]$' -or $target -eq '/') {
@@ -132,6 +172,242 @@ function Test-Workspace([string]$Cwd) {
 	}
 	if ($target -match '^/(bin|dev|etc|lib|proc|sbin|sys|usr)(/|$)' -or $target -like "$ContainerHome*") {
 		Write-Failure "the working directory clashes with a container path: $Cwd"
+	}
+}
+
+function Get-UnsafeGitKey([string]$File) {
+	<#
+	.SYNOPSIS
+		Returns the keys of a git config file that are not on the list of keys
+		known not to run code. Without git on the host, nothing can run them.
+	#>
+	if (-not (Get-Command git -ErrorAction SilentlyContinue)) { return @() }
+	$safe = '^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|' +
+	'precomposeunicode|symlinks|worktree|autocrlf|eol|quotepath|sharedrepository)|' +
+	'extensions\.(objectformat|worktreeconfig)|remote\..+\.(url|pushurl|fetch|tagopt)|' +
+	'branch\..+\.(remote|merge|rebase)|submodule\..+\.(url|active)|user\.(name|email)|' +
+	'init\.defaultbranch|gc\.auto|pull\.rebase|fetch\.prune|push\.default)$'
+	$keys = @()
+	try { $keys = @(& git config --file $File --name-only --list 2>$null) } catch { $keys = @() }
+	return @($keys | Where-Object { $_ -and ($_.ToLower() -notmatch $safe) })
+}
+
+function ConvertTo-Finding([string]$Item, [string]$Reason) {
+	<#
+	.SYNOPSIS
+		Returns one risky part of the git metadata and why it is risky.
+	#>
+	return [pscustomobject]@{ Item = $Item; Reason = $Reason }
+}
+
+function Get-RiskyGitDir([string]$Dir, [string]$Parent) {
+	<#
+	.SYNOPSIS
+		Returns every part of a git directory that could make git on the host
+		run code. Only a git directory of a submodule or worktree may have a
+		commondir, and it must point at Parent. Config and hooks of the
+		protected main repository are read-only and skipped.
+	#>
+	# A commondir makes git read config and hooks from another folder
+	$common = Join-Path $Dir 'commondir'
+	if (Test-Path -LiteralPath $common) {
+		$target = ''
+		try {
+			$line = [string](Get-Content -LiteralPath $common -TotalCount 1)
+			$target = [IO.Path]::GetFullPath([IO.Path]::Combine($Dir, $line.Trim()))
+		}
+		catch { $target = '' }
+		if (-not $Parent -or -not $target -or -not (Test-Within $target $Parent) -or -not (Test-Within $Parent $target)) {
+			ConvertTo-Finding $common 'redirects git to other metadata'
+		}
+	}
+
+	# Config keys that run commands
+	foreach ($name in @('config', 'config.worktree')) {
+		if ($Dir -eq $script:ProtectedGit -and $name -eq 'config') { continue }
+		$file = Join-Path $Dir $name
+		if (-not (Test-Path -LiteralPath $file)) { continue }
+		if ((Get-Item -LiteralPath $file -Force).LinkType) { ConvertTo-Finding $file 'is a link'; continue }
+		$keys = @(Get-UnsafeGitKey $file)
+		if ($keys.Count -gt 0) { ConvertTo-Finding $file "sets $($keys[0])" }
+	}
+
+	# Hooks other than the samples git installs
+	if ($Dir -eq $script:ProtectedGit) { return }
+	$hooks = Join-Path $Dir 'hooks'
+	if (-not (Test-Path -LiteralPath $hooks)) { return }
+	if ((Get-Item -LiteralPath $hooks -Force).LinkType) { ConvertTo-Finding $hooks 'is a link'; return }
+	Get-ChildItem -LiteralPath $hooks -Recurse -Force -File -ErrorAction SilentlyContinue |
+		Where-Object { $_.Name -notlike '*.sample' } |
+		ForEach-Object { ConvertTo-Finding $_.FullName 'is a hook' }
+}
+
+function Get-GitEntryFinding([System.IO.FileSystemInfo]$Entry) {
+	<#
+	.SYNOPSIS
+		Returns the risky parts of one .git entry: a folder with its submodules
+		and worktrees, a file that points elsewhere, or a link.
+	#>
+	if ($Entry.LinkType) { ConvertTo-Finding $Entry.FullName 'is a link'; return }
+	if ($Entry.PSIsContainer) {
+		Get-RiskyGitDir $Entry.FullName ''
+		foreach ($sub in @('modules', 'worktrees')) {
+			$root = Join-Path $Entry.FullName $sub
+			if (-not (Test-Path -LiteralPath $root)) { continue }
+			Get-ChildItem -LiteralPath $root -Recurse -Force -File -Filter HEAD -ErrorAction SilentlyContinue | ForEach-Object {
+				$dir = $_.DirectoryName
+				if ((Test-Path -LiteralPath (Join-Path $dir 'config')) -or (Test-Path -LiteralPath (Join-Path $dir 'commondir'))) {
+					Get-RiskyGitDir $dir $Entry.FullName
+				}
+			}
+		}
+		return
+	}
+
+	# A .git file names the real git directory; check it unless it is a
+	# submodule or worktree of a repository in the project
+	$line = [string](Get-Content -LiteralPath $Entry.FullName -TotalCount 1)
+	if ($line -notmatch '^gitdir: (.+)$') { ConvertTo-Finding $Entry.FullName 'points git to a missing folder'; return }
+	$target = [IO.Path]::GetFullPath([IO.Path]::Combine($Entry.DirectoryName, $Matches[1].Trim()))
+	if (-not (Test-Path -LiteralPath $target -PathType Container)) { ConvertTo-Finding $Entry.FullName 'points git to a missing folder'; return }
+	if ($target -match '[\\/]\.git[\\/](modules|worktrees)[\\/]') { return }
+	Get-RiskyGitDir $target ''
+}
+
+function Get-ItemHash([string]$Item) {
+	<#
+	.SYNOPSIS
+		Returns a hash of what a git metadata entry says: the target of a link,
+		or the content of a file.
+	#>
+	if (-not (Test-Path -LiteralPath $Item)) { return 'none' }
+	$info = Get-Item -LiteralPath $Item -Force
+	if ($info.LinkType) { return "link:$($info.Target)" }
+	if ($info.PSIsContainer) { return 'none' }
+	return (Get-FileHash -LiteralPath $Item -Algorithm SHA256).Hash.ToLower()
+}
+
+function Get-GitScan {
+	<#
+	.SYNOPSIS
+		Returns every part of the project's git metadata that could make git on
+		the host run code, as lines of path, reason and hash.
+	#>
+	$entries = @(Get-ChildItem -LiteralPath $Cwd -Recurse -Force -Filter '.git' -ErrorAction SilentlyContinue |
+		Where-Object { $_.Name -eq '.git' -and $_.FullName -notmatch '[\\/]\.git[\\/]' })
+	$lines = foreach ($entry in $entries) {
+		foreach ($finding in @(Get-GitEntryFinding $entry)) {
+			"$($finding.Item)`t$($finding.Reason)`t$(Get-ItemHash $finding.Item)"
+		}
+	}
+	return @($lines)
+}
+
+function Get-TextHash([string]$Text) {
+	<#
+	.SYNOPSIS
+		Returns the SHA-256 of a string in hex.
+	#>
+	$sha = [Security.Cryptography.SHA256]::Create()
+	$bytes = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Text))
+	return -join ($bytes | ForEach-Object { $_.ToString('x2') })
+}
+
+function Invoke-GitReview([string]$When) {
+	<#
+	.SYNOPSIS
+		Compares the project's git metadata with its state after the last
+		session and moves new parts that could run code on the host into the
+		quarantine folder, unless you keep them. The first run in a project
+		trusts what is there, except a commondir of the main repository.
+	#>
+	if ($UnsafeGit) { return }
+	New-Item -ItemType Directory -Force -Path $GitSigDir | Out-Null
+	$file = Join-Path $GitSigDir "$(Get-TextHash $Cwd).tsv"
+	$current = @(Get-GitScan)
+	$mainCommon = Join-Path (Join-Path $Cwd '.git') 'commondir'
+	if (Test-Path -LiteralPath $file) {
+		$known = @(Get-Content -LiteralPath $file)
+		$new = @($current | Where-Object { $known -notcontains $_ })
+	}
+	else {
+		$new = @($current | Where-Object { $_.StartsWith("$mainCommon`t") })
+	}
+
+	# Show what changed and ask whether to keep it
+	if ($new.Count -gt 0) {
+		if ($When -eq 'start') { $what = 'since the last pi-docker session' } else { $what = 'during the session' }
+		[Console]::Error.WriteLine("! git metadata of this project changed $what")
+		foreach ($line in $new) {
+			$parts = $line.Split("`t")
+			[Console]::Error.WriteLine("  $($parts[0].Substring([Math]::Min($Cwd.Length + 1, $parts[0].Length))) $($parts[1])")
+		}
+		[Console]::Error.WriteLine('  Git on your host would run what these name, for example when your')
+		[Console]::Error.WriteLine('  prompt or editor calls git status.')
+		$keep = $false
+		if (-not [Console]::IsInputRedirected) {
+			$answer = Read-Host '  Keep them? Only if you made these changes yourself. [y/N]'
+			$keep = $answer -match '^(y|yes)$'
+		}
+		if ($keep) {
+			Set-Content -LiteralPath $file -Value $current
+			return
+		}
+
+		# Move them out of the project, keeping their paths
+		$stamp = Join-Path $QuarantineDir (Get-Date -Format 'yyyyMMdd-HHmmss-fff')
+		foreach ($line in $new) {
+			$item = $line.Split("`t")[0]
+			if (-not (Test-Path -LiteralPath $item)) { continue }
+			$dest = Join-Path $stamp ($item -replace ':', '')
+			New-Item -ItemType Directory -Force -Path (Split-Path $dest -Parent) | Out-Null
+			Move-Item -LiteralPath $item -Destination $dest -Force
+		}
+		[Console]::Error.WriteLine("  moved to $stamp")
+		$current = @(Get-GitScan)
+	}
+	Set-Content -LiteralPath $file -Value $current
+}
+
+function Protect-Git {
+	<#
+	.SYNOPSIS
+		Mounts the project's git metadata so the agent cannot make git on the
+		host run code: .git becomes a mount point that cannot be renamed, hooks
+		and config are read-only, and a .git file of a worktree or submodule is
+		read-only. Links are refused, because the engine would mount their
+		target.
+	#>
+	$script:ProtectedGit = ''
+	$git = Join-Path $Cwd '.git'
+	if ($UnsafeGit -or -not (Test-Path -LiteralPath $git)) { return }
+	$item = Get-Item -LiteralPath $git -Force
+	if ($item.LinkType) { Write-Failure "$git is a link; pi-docker does not mount it. Use the real folder or start with --unsafe-git" }
+	if (-not $item.PSIsContainer) {
+		$ExtraArgs.Add('--mount')
+		$ExtraArgs.Add((Format-BindMount $git "$WorkDir/.git" -ReadOnly))
+		return
+	}
+	foreach ($part in @('hooks', 'config')) {
+		$path = Join-Path $git $part
+		if ((Test-Path -LiteralPath $path) -and (Get-Item -LiteralPath $path -Force).LinkType) {
+			Write-Failure "$path is a link, which would mount its target into the container; remove it"
+		}
+	}
+	$hooks = Join-Path $git 'hooks'
+	if ((Test-Path -LiteralPath $hooks) -and -not (Test-Path -LiteralPath $hooks -PathType Container)) {
+		Write-Failure "$hooks is not a folder; remove it"
+	}
+	New-Item -ItemType Directory -Force -Path $hooks | Out-Null
+	$script:ProtectedGit = $git
+	$ExtraArgs.Add('--mount')
+	$ExtraArgs.Add((Format-BindMount $git "$WorkDir/.git"))
+	$ExtraArgs.Add('--mount')
+	$ExtraArgs.Add((Format-BindMount $hooks "$WorkDir/.git/hooks" -ReadOnly))
+	$config = Join-Path $git 'config'
+	if (Test-Path -LiteralPath $config -PathType Leaf) {
+		$ExtraArgs.Add('--mount')
+		$ExtraArgs.Add((Format-BindMount $config "$WorkDir/.git/config" -ReadOnly))
 	}
 }
 
@@ -208,19 +484,10 @@ elseif (Test-Podman $Engine) {
 	$ExtraArgs.Add('--userns=keep-id')
 }
 
-# Protect git metadata that would run code on the host later
-$gitDir = Join-Path $Cwd '.git'
-if (-not $UnsafeGit -and (Test-Path $gitDir -PathType Container)) {
-	$hooks = Join-Path $gitDir 'hooks'
-	New-Item -ItemType Directory -Force -Path $hooks | Out-Null
-	$ExtraArgs.Add('--mount')
-	$ExtraArgs.Add((Format-BindMount $hooks "$WorkDir/.git/hooks" -ReadOnly))
-	$config = Join-Path $gitDir 'config'
-	if (Test-Path $config -PathType Leaf) {
-		$ExtraArgs.Add('--mount')
-		$ExtraArgs.Add((Format-BindMount $config "$WorkDir/.git/config" -ReadOnly))
-	}
-}
+# Protect git metadata that would run code on the host later, and check
+# what changed since the last session
+Protect-Git
+Invoke-GitReview 'start'
 
 # Pass the host git identity, so commits are attributed correctly
 if (Get-Command git -ErrorAction SilentlyContinue) {
@@ -276,4 +543,8 @@ $runArgs = @(
 	'--env', 'TERM_PROGRAM_VERSION'
 ) + $ExtraArgs.ToArray() + @($Image) + $PiArgs
 & $Engine @runArgs
-exit $LASTEXITCODE
+$status = $LASTEXITCODE
+
+# Check what the session changed in the git metadata
+Invoke-GitReview 'end'
+exit $status

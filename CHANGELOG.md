@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.10.4
+
+- security: stop the agent from making git on the host run code. `.git` is
+  now a mount point of its own, so it cannot be renamed and replaced, and a
+  `.git` file of a worktree or submodule is read-only. When a session starts
+  and ends, pi-docker checks `commondir` redirects, submodules, worktrees and
+  nested repositories for hooks, links and config keys that run commands, and
+  moves new ones to `~/.local/state/pi-docker/quarantine` unless you keep them
+- security: refuse a symlinked `.git`, `.git/hooks` or `.git/config`, which
+  made the engine mount the link target, such as `~/.ssh`, into the next
+  session
+- security: resolve symlinks and ignore case when checking writable mounts
+  and the working directory; refuse folders above your home, credentials,
+  shell startup files, autostart folders and anything that holds a git
+  repository
+- port the same protections to the PowerShell wrapper
+
 ## v0.10.3
 
 - update the base images: node digest, uv 0.13.13, alpine 3.25 for tinyproxy

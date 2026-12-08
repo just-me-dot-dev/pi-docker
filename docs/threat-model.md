@@ -8,13 +8,13 @@ the damage to the project you started it in.
 
 | Asset | How |
 |---|---|
-| Files outside the project | Only the current directory and `~/.pi-docker` are mounted. Running in `/` or your home directory is refused. |
+| Files outside the project | Only the current directory and `~/.pi-docker` are mounted. Running in `/`, your home directory, a folder above it, or a folder that holds or lies in credentials or pi-docker's own files is refused. Mount sources have their symlinks resolved before they are checked, and the agent cannot plant a symlink that a later session mounts. |
 | Host credentials | `~/.ssh`, `~/.aws`, `~/.gitconfig`, keychains, cloud CLIs and the Docker socket are never mounted. Host variables only pass with `--env`. |
 | Host pi config | The host `~/.pi` is never mounted, so the agent cannot plant extensions, `AGENTS.md` instructions or settings that an unsandboxed pi later loads. |
 | The image | Read-only root filesystem. pi is installed as root and owned by root. Nothing the agent installs survives the run. |
 | Privilege escalation | Unprivileged user, all capabilities dropped, `no-new-privileges`, no setuid binaries, no `sudo`. |
 | Host resources | Memory, process and optional CPU limits. tmpfs mounts are size-limited. |
-| Git hooks | `.git/hooks` and `.git/config` are read-only, so the agent cannot add a hook, `core.hooksPath`, `core.fsmonitor` or a filter driver that git on the host would run. |
+| Git metadata | `.git/hooks` and `.git/config` are read-only, and `.git` is a mount point of its own, so it cannot be renamed or replaced. A `.git` file of a worktree or submodule is read-only. Everything else git would read config or hooks from (a `commondir`, submodules in `.git/modules`, worktrees, nested repositories) is checked when a session starts and ends; hooks, links, redirects and config keys that run commands are moved to a quarantine folder unless you keep them. |
 | Network exposure | No ports are published, except the OAuth callback ports during `--login`, and then only on `127.0.0.1`. |
 | Uploads to arbitrary hosts | Levels 1 and 2: pi sits on an internal network without a route out. A proxy per session only lets the provider hosts and `--allow` hosts through. External names do not resolve, so DNS cannot carry data out either. |
 | Uploads to the provider with foreign keys | Level 2 (default): requests to provider hosts must carry your own credentials, learned from pi's login and `--env` at the start and from token refreshes. |
@@ -34,6 +34,13 @@ pre-commit configs. When you run `make`, `npm install` or open the folder in an
 IDE that trusts it, that code runs **on your host without a sandbox**. Review
 changes to such files before you run them on the host. Better still, run them
 in the container (`pi-docker --shell`).
+
+**Git metadata while a session runs.** The check runs when a session starts
+and when it ends. In between, the agent can write a `commondir` or a nested
+repository with a hook, and git on your host runs it if it reads the project
+before the session ends, for example a shell prompt in another terminal or an
+editor that shows git status. Do not run git in a project from the host while
+pi works in it, or start pi-docker in a fresh clone.
 
 **Allowed hosts.** Level 1 does not look into the traffic. Anything the agent
 sends to an allowed host goes through, including uploads to the model
@@ -97,11 +104,11 @@ container with the same rights as the agent.
 
 | Option | Risk |
 |---|---|
-| `--unsafe-git` | The agent can install git hooks that run on your host. |
+| `--unsafe-git` | The agent can install git hooks and config that run on your host, and nothing checks for them. |
 | `--open-network`, `--level 0` | The agent can reach and upload to any host. |
 | `--allow HOST` | The agent can send data to `HOST`. |
 | `mounts.txt` | Every listed path is readable by the agent, and so by your model provider. |
-| `rw` in `mounts.txt`, `--mount-rw` | The agent can change those files. Anything your unsandboxed tools later read from them, notes included, can carry an injection into those sessions. Commits stay on you: `.git` is never mounted writable. |
+| `rw` in `mounts.txt`, `--mount-rw` | The agent can change those files. Anything your unsandboxed tools later read from them, notes included, can carry an injection into those sessions. Commits stay on you: folders that hold a git repository are never mounted writable. |
 | `--env NAME` | The agent can read the value. |
 | `--mount-ro PATH` | The agent can read and upload the path. |
 | `PI_DOCKER_HOME=~/.pi` | The agent can change your host pi config. Never do this. |
