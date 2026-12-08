@@ -507,7 +507,8 @@ such as `sed -i`, need a writable folder instead. `--mount-rw PATH` mounts a
 path writable for one run. pi-docker refuses writable mounts of your home
 folder and every folder above it, of credentials (`~/.ssh`, `~/.aws`,
 `~/.gnupg`, `~/.config/gh`, ...), shell startup files, autostart folders,
-`~/.pi`, its own state and config, and of anything that is or holds a git
+`~/.pi` and `~/.agents` and every file or folder they link to, its own state
+and config, and of anything that is or holds a git
 repository: whatever the agent can write there, a later unsandboxed tool may
 run. A path is checked after its symlinks are resolved, and case is ignored,
 as on macOS. The same rules refuse such a folder as the working directory.

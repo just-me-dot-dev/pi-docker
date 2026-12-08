@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.10.10
+
+- security: refuse `~/.agents` and every file or folder that `~/.pi` and
+  `~/.agents` link to, as the workspace and as writable mounts; with the
+  host pi configuration kept in a repository and linked into place, a
+  session started in that repository could change the extensions and
+  instructions the host pi runs
+
 ## v0.10.9
 
 - add a security policy: report problems through private GitHub security

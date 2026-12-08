@@ -138,16 +138,27 @@ function Get-ProtectedPath {
 	<#
 	.SYNOPSIS
 		Returns the host paths the agent must never see writable: credentials,
-		shell and PowerShell profiles, autostart folders and pi-docker's state.
+		shell and PowerShell profiles, autostart folders, the host pi
+		configuration and what it links to, and pi-docker's state.
 	#>
 	$names = @('.ssh', '.gnupg', '.aws', '.azure', '.kube', '.docker', '.netrc', '.gitconfig',
 		'.git-credentials', '.config/git', '.config/gh', '.config/gcloud', '.config/pi-docker',
-		'.pi', '.pi-docker', '.bashrc', '.bash_profile', '.profile', '.zshrc', '.local/bin', 'bin',
+		'.pi', '.agents', '.pi-docker', '.bashrc', '.bash_profile', '.profile', '.zshrc', '.local/bin', 'bin',
 		'Documents/WindowsPowerShell', 'Documents/PowerShell')
 	$paths = @($names | ForEach-Object { Join-Path $HOME $_ })
 	if ($env:APPDATA) {
 		$paths += Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup'
 		$paths += Join-Path $env:APPDATA 'gcloud'
+	}
+	# Folders and files that the host pi configuration links to
+	foreach ($dir in @((Join-Path $HOME '.pi'), (Join-Path $HOME '.agents'))) {
+		if (-not (Test-Path -LiteralPath $dir)) { continue }
+		Get-ChildItem -LiteralPath $dir -Recurse -Depth 2 -Force -ErrorAction SilentlyContinue |
+			Where-Object { $_.LinkType } |
+			ForEach-Object {
+				$target = [string]@($_.Target)[0]
+				if ($target) { $paths += [IO.Path]::GetFullPath([IO.Path]::Combine((Split-Path $_.FullName -Parent), $target)) }
+			}
 	}
 	return $paths + @($StateDir, $StateRoot)
 }

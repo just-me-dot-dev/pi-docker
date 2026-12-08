@@ -10,7 +10,7 @@ the damage to the project you started it in.
 |---|---|
 | Files outside the project | Only the current directory and `~/.pi-docker` are mounted. Running in `/`, your home directory, a folder above it, or a folder that holds or lies in credentials or pi-docker's own files is refused. Mount sources have their symlinks resolved before they are checked, and the agent cannot plant a symlink that a later session mounts. |
 | Host credentials | `~/.ssh`, `~/.aws`, `~/.gitconfig`, keychains, cloud CLIs and the Docker socket are never mounted. Host variables only pass with `--env`. |
-| Host pi config | The host `~/.pi` is never mounted, so the agent cannot plant extensions, `AGENTS.md` instructions or settings that an unsandboxed pi later loads. |
+| Host pi config | The host `~/.pi` and `~/.agents` are never mounted, and neither is a folder that holds or lies in a file or folder they link to, such as extensions or skills kept in a notes repository. So the agent cannot plant extensions, `AGENTS.md` instructions or settings that an unsandboxed pi later loads. |
 | Other projects | A session sees only its own project's sessions. Changes to the shared `~/.pi-docker/agent` that later sessions would load (extensions, skills, prompts, themes, packages, `AGENTS.md`, `SYSTEM.md`, `models.json`, settings other than display and model choices, logins) are reviewed when a session starts and ends, and undone unless you keep them. |
 | The image | Read-only root filesystem. pi is installed as root and owned by root. Nothing the agent installs survives the run. |
 | Privilege escalation | Unprivileged user, all capabilities dropped, `no-new-privileges`, no setuid binaries, no `sudo`. |
