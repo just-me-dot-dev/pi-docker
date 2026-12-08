@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.7.1
+
+- name the commands in the refusal texts as `pi-docker --allow HOST -c`:
+  wrapper options must come before pi's own arguments
+- tell the user to run the command in the project folder
+
 ## v0.7.0
 
 - make the web read-only at level 2 (the default) and level 3: `GET` and

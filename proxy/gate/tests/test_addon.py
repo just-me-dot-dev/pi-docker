@@ -118,7 +118,7 @@ def test_writing_to_a_web_host_is_blocked_with_a_hint(gate: Gate) -> None:
 	flow: http.HTTPFlow = request("pastebin.com", "/api/new", b"data")
 	asyncio.run(gate.request(flow))
 	assert blocked(flow)
-	assert b"pi-docker -c --allow pastebin.com" in flow.response.content
+	assert b"pi-docker --allow pastebin.com -c" in flow.response.content
 
 
 @pytest.mark.parametrize("method", ["PUT", "PATCH", "DELETE"])

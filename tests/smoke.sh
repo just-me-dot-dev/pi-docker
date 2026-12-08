@@ -86,7 +86,7 @@ for level in 2 3; do
 	in_container "$(http_code https://example.com)" --level "$level" | grep -qx 200 ||
 		fail "level $level: reading the web does not work"
 	in_container "curl -s -m 10 --data x https://example.com" --level "$level" |
-		grep -q 'pi-docker -c --allow example.com' ||
+		grep -q 'pi-docker --allow example.com -c' ||
 		fail "level $level: sending data to a web host not refused"
 	if in_container "curl -s -m 10 --data x https://example.com" --level "$level" \
 		--allow example.com | grep -q 'pi-docker blocked'; then
