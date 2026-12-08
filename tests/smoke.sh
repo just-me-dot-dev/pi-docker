@@ -74,6 +74,17 @@ in_container 'touch created && touch ~/.pi/agent/created' >/dev/null
 [ -f "$WORK/project/created" ] || fail "workspace not writable"
 [ -f "$PI_DOCKER_HOME/agent/created" ] || fail "state directory not writable"
 
+# Check the state folder: sessions of other projects are hidden, and an
+# extension planted for later sessions is undone when the session ends
+mkdir -p "$PI_DOCKER_HOME/agent/sessions/--other-project--"
+echo secret >"$PI_DOCKER_HOME/agent/sessions/--other-project--/s.jsonl"
+if in_container 'ls ~/.pi/agent/sessions' | grep -q other-project; then
+	fail "sessions of other projects are visible"
+fi
+PLANTED="$(in_container 'mkdir -p ~/.pi/agent/extensions && echo x >~/.pi/agent/extensions/e.ts')"
+case "$PLANTED" in *"extensions/e.ts new"*) ;; *) fail "planted extension not reported" ;; esac
+[ ! -e "$PI_DOCKER_HOME/agent/extensions/e.ts" ] || fail "planted extension kept"
+
 # Check that every level reaches the provider through the proxy, also from
 # Node, and that nothing gets around the proxy, not even DNS
 NODE_FETCH='node -e "fetch(process.argv[1]).then(r => console.log(r.status))"'
@@ -167,6 +178,9 @@ done
 FOREIGN="sk-ant-api03-$(printf 'evil%.0s' 1 2 3 4 5 6 7 8)"
 in_container "curl -s -m 10 -H 'x-api-key: $FOREIGN' https://api.anthropic.com/v1/files" |
 	grep -q 'not yours' || fail "level 2: foreign credential not blocked"
+in_container "printf '{\"x\": {\"key\": \"%s\"}}' $FOREIGN >~/.pi/agent/auth.json" >/dev/null
+in_container "curl -s -m 10 -H 'x-api-key: $FOREIGN' --data x https://api.anthropic.com/v1/files" |
+	grep -q 'not yours' || fail "level 2: a login planted in auth.json is trusted"
 
 # Check level 2: secrets leave the proxy masked, in reads and in writes. A
 # local fake website echoes what arrived.

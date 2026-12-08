@@ -5,6 +5,7 @@ Tests for provider pinning.
 """
 
 import base64
+import hashlib
 import json
 from pathlib import Path
 
@@ -66,13 +67,28 @@ def test_learns_refreshed_tokens(tmp_path: Path) -> None:
 	"""
 	store: CredentialStore = store_with_login(tmp_path)
 	fresh: str = "sk-ant-oat01-" + "new" * 10
-	assert (
-		store.learn_token_response(
-			json.dumps({"access_token": fresh, "expires_in": 3600})
-		)
-		== 1
+	learned: set[str] = store.learn_token_response(
+		json.dumps({"access_token": fresh, "expires_in": 3600})
 	)
+	assert learned == {fresh}
 	assert store.foreign([fresh]) == []
+
+
+def test_only_accepted_logins_are_trusted(tmp_path: Path) -> None:
+	"""
+	With a list of accepted credentials, a credential planted in auth.json is
+	not trusted.
+	"""
+	own: str = "sk-ant-oat01-" + "own" * 10
+	planted: str = "sk-ant-api03-" + "evil" * 10
+	auth: Path = tmp_path / "auth.json"
+	auth.write_text(json.dumps({"a": {"access": own}, "b": {"key": planted}}))
+	store: CredentialStore = CredentialStore()
+	skipped: int = store.load_auth_file(
+		auth, {hashlib.sha256(own.encode()).hexdigest()}
+	)
+	assert skipped == 1
+	assert store.foreign([own, planted]) == [planted]
 
 
 def test_broken_inputs_add_nothing(tmp_path: Path) -> None:

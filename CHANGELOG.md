@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.10.7
+
+- security: show a session only its own project's sessions; every session
+  could read the transcripts of every project
+- security: review the shared state folder when a session starts and ends,
+  and undo what an agent changed for later sessions of every project:
+  extensions, skills, prompts, themes, packages, `AGENTS.md`, `SYSTEM.md`,
+  `models.json` and settings other than display and model choices
+- security: trust only logins you accepted at level 2; an agent could plant
+  a key in `auth.json` that the next session's proxy trusted. `--login` and
+  refreshes the proxy sees are accepted on their own
+- refuse symlinks for the state folder, its sessions and `auth.json`
+- build the gate image in the PowerShell wrapper, which now needs it for the
+  review
+
 ## v0.10.6
 
 - security: let pi-guard read every response that is text, whatever its

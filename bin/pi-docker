@@ -22,6 +22,7 @@ STATE_ROOT="${XDG_STATE_HOME:-$HOME/.local/state}/pi-docker"
 LOG_DIR="${PI_DOCKER_LOG_DIR:-$STATE_ROOT/logs}"
 GIT_SIG_DIR="$STATE_ROOT/git"
 QUARANTINE_DIR="$STATE_ROOT/quarantine"
+STATE_STORE="$STATE_ROOT/state"
 PROVIDERS="${PI_DOCKER_PROVIDERS:-anthropic}"
 ALLOW="${PI_DOCKER_ALLOW:-}"
 CONFIG_DIR="${PI_DOCKER_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/pi-docker}"
@@ -523,6 +524,52 @@ review_git() {
 	printf '%s\n' "$current" >"$file"
 }
 
+state_tool() {
+	# Run the state review of the gate image on pi's state folder, without a
+	# network. Only "revert" may write to the folder; $2 names its
+	# quarantine folder.
+	local command="$1" readonly=ro args=(--agent /state --store /store)
+	[ "$command" != revert ] || readonly=""
+	[ -z "${2:-}" ] || args+=(--quarantine "/quarantine/$2")
+	mkdir -p "$STATE_STORE" "$QUARANTINE_DIR"
+	"$ENGINE" run --rm --network none --read-only --cap-drop ALL \
+		--security-opt no-new-privileges --pids-limit 64 --memory 256m \
+		${USER_ARGS[@]+"${USER_ARGS[@]}"} \
+		--tmpfs /tmp:rw,nosuid,nodev,size=16m \
+		--mount "$(bind_mount "$STATE_DIR/agent" /state "$readonly")" \
+		--mount "$(bind_mount "$STATE_STORE" /store)" \
+		--mount "$(bind_mount "$QUARANTINE_DIR" /quarantine)" \
+		--entrypoint python "$GATE_IMAGE" -m pi_gate.state "$command" "${args[@]}"
+}
+
+review_state() {
+	# Compare pi's state folder with the state you accepted: logins,
+	# instructions, extensions, skills, packages and settings that load code.
+	# Every later session of every project would load them, so changes are
+	# undone unless you keep them. $1 says when: "start" or "end".
+	local changes item reason stamp
+	changes="$(state_tool scan)" || die "could not review $STATE_DIR"
+	[ -n "$changes" ] || return 0
+	if [ "$1" = start ]; then
+		printf '%s pi'\''s state folder changed since the last pi-docker session\n' "$(paint 2 "31;1" "!")" >&2
+	else
+		printf '%s pi'\''s state folder changed during the session\n' "$(paint 2 "31;1" "!")" >&2
+	fi
+	printf '%s\n' "$changes" | while IFS=$'\t' read -r item reason; do
+		printf '  %s %s\n' "$(paint 2 "31;1" "$item")" "$reason" >&2
+	done
+	printf '  Later sessions of every project would load these, and the proxy\n  would trust such logins.\n' >&2
+	if ask "  Keep them? Only if you made these changes yourself."; then
+		state_tool accept
+		return 0
+	fi
+
+	# Undo them: settings come back, files move out, logins stay refused
+	stamp="$(date +%Y%m%d-%H%M%S)-$(random_id)"
+	state_tool revert "$stamp"
+	printf '  %s undone; files moved to %s, new logins refused (pi-docker --login\n    to log in again)\n' "$(paint 2 32 "✓")" "${QUARANTINE_DIR/#"$HOME"/$TILDE}/$stamp" >&2
+}
+
 protect_git() {
 	# Mount the project's git metadata so the agent cannot make git on the
 	# host run code: .git becomes a mount point that cannot be renamed or
@@ -824,11 +871,16 @@ create_gate() {
 		memory=2g
 	fi
 
-	# Your login, read once at the start to learn your own credentials
+	# Your login, read once at the start to learn your own credentials, as
+	# far as you accepted them. The gate adds tokens of your refreshes to
+	# the accepted ones. A symlink is not mounted.
 	auth="$STATE_DIR/agent/auth.json"
-	if [ -f "$auth" ]; then
+	if [ -f "$auth" ] && [ ! -L "$auth" ]; then
 		args+=(--mount "$(bind_mount "$auth" /etc/pi-gate/auth.json ro)")
 	fi
+	mkdir -p "$STATE_STORE"
+	args+=(--mount "$(bind_mount "$STATE_STORE" /var/lib/pi-gate)")
+	args+=(--env PI_GATE_KNOWN=/var/lib/pi-gate/credentials.sha256)
 
 	# Variables passed with --env are your credentials too
 	for name in $PASSED_ENVS; do args+=(--env "$name"); done
@@ -1057,23 +1109,32 @@ if [ "$LEVEL" -eq 1 ]; then
 elif guard_enabled; then
 	"$ENGINE" image inspect "$GUARD_IMAGE" >/dev/null 2>&1 ||
 		die "image $GUARD_IMAGE not found; build it with: pi-docker --build"
-elif [ "$LEVEL" -ge 2 ]; then
-	"$ENGINE" image inspect "$GATE_IMAGE" >/dev/null 2>&1 ||
-		die "image $GATE_IMAGE not found; build it with: pi-docker --build"
 fi
+"$ENGINE" image inspect "$GATE_IMAGE" >/dev/null 2>&1 ||
+	die "image $GATE_IMAGE not found; build it with: pi-docker --build"
 CWD="$(pwd -P)"
 check_workspace "$CWD"
 WORKDIR="$(container_path "$CWD")"
 
-# Prepare the persistent pi state directory (login, settings, sessions)
+# Prepare the persistent pi state directory (login, settings, sessions).
+# Each project sees only its own sessions; the folder name is the one pi
+# derives from the working directory.
 mkdir -p "$STATE_DIR/agent"
 chmod 700 "$STATE_DIR"
 STATE_DIR="$(cd "$STATE_DIR" && pwd -P)"
+SESSION_SLUG="--$(printf '%s' "${WORKDIR#/}" | sed 's#[/\\:]#-#g')--"
+for part in agent agent/sessions "agent/sessions/$SESSION_SLUG"; do
+	[ ! -L "$STATE_DIR/$part" ] || die "$STATE_DIR/$part is a symlink, which would mount its target; remove it"
+done
+mkdir -p "$STATE_DIR/agent/sessions/$SESSION_SLUG"
 
 # Protect git metadata that would run code on the host later, and check
 # what changed since the last session
 protect_git
 review_git start
+
+# Check what changed in pi's state folder since the last session
+review_state start
 
 # Pass the host git identity, so commits are attributed correctly
 if command -v git >/dev/null 2>&1; then
@@ -1136,6 +1197,8 @@ STATUS=0
 	--tmpfs "/tmp:rw,exec,nosuid,nodev,size=1g" \
 	--tmpfs "$CONTAINER_HOME:rw,exec,nosuid,nodev,size=2g,mode=0700,uid=$TMPFS_UID,gid=$TMPFS_GID" \
 	--mount "$(bind_mount "$STATE_DIR" "$CONTAINER_HOME/.pi")" \
+	--tmpfs "$CONTAINER_HOME/.pi/agent/sessions:rw,nosuid,nodev,size=1m,mode=0700,uid=$TMPFS_UID,gid=$TMPFS_GID" \
+	--mount "$(bind_mount "$STATE_DIR/agent/sessions/$SESSION_SLUG" "$CONTAINER_HOME/.pi/agent/sessions/$SESSION_SLUG")" \
 	--mount "$(bind_mount "$CWD" "$WORKDIR")" \
 	--workdir "$WORKDIR" \
 	--env TERM \
@@ -1146,6 +1209,9 @@ STATUS=0
 	"${EXTRA_ARGS[@]}" \
 	"$IMAGE" "$@" || STATUS=$?
 
-# Check what the session changed in the git metadata
+# Check what the session changed in the git metadata and in pi's state
+# folder. A login run trusts the login it made.
 review_git end
+[ "$LOGIN" -eq 0 ] || state_tool trust-login
+review_state end
 exit "$STATUS"
