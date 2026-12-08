@@ -24,7 +24,7 @@ SECRETS: dict[str, str] = {
 	"card": "4111 1111 1111 1111",
 	"email": "jane.doe@example.com",
 	"phone": "+49 30 1234 5678",
-	"ipv4": "10.96.0.12",
+	"ipv4": "192.0.2.12",
 }
 
 

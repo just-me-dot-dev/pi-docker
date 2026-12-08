@@ -14,8 +14,8 @@
 pi runs shell commands on your behalf, without asking before each one. That is
 what makes it useful, and also what makes it risky: a prompt injection in a
 README, a web page or a dependency can steer it. `pi-docker` runs pi in a
-locked-down container that can reach the project you started it in, and
-nothing else on your machine.
+locked-down container that can reach the project you started it in, its own
+state folder, and nothing else on your machine.
 
 ```sh
 cd ~/code/my-project
@@ -63,8 +63,9 @@ pi-docker            # exactly like pi, but contained
 - **Host pi stays clean.** Your host `~/.pi` is never mounted, so the agent
   cannot plant extensions or instructions that an unsandboxed pi would load.
 - **Locked network.** The container has no route to the internet. All traffic
-  goes through a proxy: pi may read the web, but only your model provider and
-  the hosts you allow take data.
+  goes through a proxy: pi may read the public web, but only your model
+  provider and the hosts you allow take data, and what reads can carry is
+  limited. The PowerShell wrapper has no network levels yet.
 - **No foreign keys, no leaked secrets.** The proxy only lets your own
   credentials reach the provider, and masks API keys, IBANs, card numbers,
   e-mail addresses, phone numbers and IP addresses before they leave.
@@ -264,7 +265,7 @@ removed when pi exits.
 | Level | Proxy | What it does | Image, memory |
 |---|---|---|---|
 | `3` | [mitmproxy](https://mitmproxy.org) with the pi-gate addon and pi-guard | Everything of level 2, and pi-guard reads every web page for prompt injections before pi does. | ~2.3 GB, up to 2 GB |
-| `2` (default) | mitmproxy with the pi-gate addon | pi may read the web (`GET`, `HEAD`); sending data needs `--allow`. Lets only **your own** credentials reach the provider. Masks secrets and personal data in everything that goes out. Logs every decision. | ~400 MB, ~60 MB |
+| `2` (default) | mitmproxy with the pi-gate addon | pi may read the public web (`GET`, `HEAD`); sending data needs `--allow`. Lets only **your own** credentials reach the provider. Masks secrets and personal data in everything that goes out. Logs every decision. | ~400 MB, ~60 MB |
 | `1` | [tinyproxy](https://tinyproxy.github.io/) | Allows only the provider and `--allow` hosts, for reading and writing. Never decrypts your traffic. | ~14 MB, a few MB |
 | `0` | none | Open network, as in v0.2. Use `--open-network`. | — |
 
@@ -332,7 +333,7 @@ your provider in the next request. Level 2 replaces it first:
 ```text
 OPENAI_API_KEY=sk-proj-…     →   OPENAI_API_KEY=MASKED-openai-key-558cab2c
 CUSTOMER_IBAN=DE89 3704 …     →   CUSTOMER_IBAN=MASKED-iban-7f377fd5
-DB_HOST=10.96.0.42            →   DB_HOST=MASKED-ipv4-9aef840c
+DB_HOST=192.0.2.42            →   DB_HOST=MASKED-ipv4-2a1f28f2
 ```
 
 The same value always gets the same placeholder, so pi can still tell values
@@ -646,9 +647,15 @@ Read the full [threat model](docs/threat-model.md) before relying on
 `pi-docker`. The [blog post](https://just-me.dev/blog/pi-docker.html) walks
 through the controls and the reasoning behind them.
 
-As extra safeguards, the wrapper refuses to start in `/` or in your home
-directory, and never publishes ports except during `--login`. A `--login`
-run uses the open network, so only log in there, do not work.
+As extra safeguards, the wrapper refuses to start in `/`, in your home
+directory or a folder above it, and in folders with credentials or its own
+files; it checks git metadata and its state folder for planted code when a
+session starts and ends, and never publishes ports except during `--login`.
+A `--login` run uses the open network, so only log in there, do not work.
+
+Found a security problem? Please report it privately through
+[GitHub security advisories](https://github.com/just-me-dot-dev/pi-docker/security/advisories/new),
+not in a public issue.
 
 ## Platform support
 
@@ -778,10 +785,11 @@ Allow local scripts for your user:
 Dockerfile              hardened image
 bin/pi-docker           wrapper for macOS, Linux, WSL and Git Bash
 bin/pi-docker.ps1       wrapper for Windows PowerShell
+npm/                    the pi release, its dependency tree locked
 proxy/providers.txt     model providers and their hosts
 proxy/tinyproxy/        level 1 egress proxy image
 proxy/gate/             level 2 and 3 egress proxy image, the pi-gate addon,
-                        and pi-guard
+                        pi-guard, and the review of the state folder
 tests/sink.py           fake website with an attack page for tests and demos
 tests/smoke.sh          checks the hardening against a built image
 docs/threat-model.md    what is and is not protected
@@ -796,8 +804,8 @@ bin/pi-docker --build && tests/smoke.sh
 ```
 
 CI lints the scripts (shellcheck, hadolint, PSScriptAnalyzer), builds the
-images natively on amd64 and arm64, runs the smoke test and scans the image
-with Trivy. Changes are listed in the [changelog](CHANGELOG.md).
+images natively on amd64 and arm64, runs the smoke test and scans every
+image with Trivy. Changes are listed in the [changelog](CHANGELOG.md).
 
 ## License
 

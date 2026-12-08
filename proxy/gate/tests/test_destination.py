@@ -21,7 +21,7 @@ from pi_gate.destination import is_public
 @pytest.mark.parametrize(
 	"address",
 	[
-		"10.96.0.1",
+		"10.0.0.1",
 		"192.168.1.1",
 		"172.17.0.1",
 		"127.0.0.1",
@@ -84,7 +84,7 @@ def test_a_web_host_on_your_network_is_refused(gate: Gate) -> None:
 	"""
 	A read of a private address never connects.
 	"""
-	assert connect(gate, "10.96.0.1").error
+	assert connect(gate, "10.0.0.1").error
 	assert connect(gate, "169.254.169.254").error
 
 
