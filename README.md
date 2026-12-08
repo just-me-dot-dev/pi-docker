@@ -503,7 +503,7 @@ The image never updates itself. To change the pi version, rebuild:
 
 ```sh
 pi-docker --build                                 # the pinned default version
-pi-docker --build --build-arg PI_VERSION=1.6.1    # a specific version
+pi-docker --build --build-arg PI_VERSION=1.8.0    # a specific version
 pi-docker --build --no-cache                      # refresh all layers
 ```
 
@@ -560,7 +560,7 @@ PI_OFFLINE=1 pi-docker --env PI_OFFLINE
 Also worth knowing:
 
 - Every model request carries a User-Agent such as
-  `pi/1.6.1 (linux; node/v24.22.3; arm64)`.
+  `pi/1.8.0 (linux; node/v24.22.3; arm64)`.
 - pi stores a random `deviceId` in `~/.pi-docker/agent/settings.json`. It is
   sent only when you log in to OpenAI, as its agent host ID.
 - `/share` uploads the whole session (to your Radius organization or as a

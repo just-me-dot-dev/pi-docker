@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.10.1
+
+- update pi to 1.8.0
+
 ## v0.10.0
 
 - let `mounts.txt` lines start with `ro` (default) or `rw`, and use
