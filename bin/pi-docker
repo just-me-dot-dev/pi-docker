@@ -643,6 +643,7 @@ while [ $# -gt 0 ]; do
 		;;
 	--mount-rw)
 		[ $# -ge 2 ] || die "--mount-rw needs a path"
+		refuse_rw_mount "$2"
 		[ -e "$2" ] || die "no such path: $2"
 		add_mount "$2" rw
 		shift

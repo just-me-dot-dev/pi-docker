@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.10.2
+
+- refuse a writable mount of a protected path even when it does not exist yet
+
 ## v0.10.1
 
 - update pi to 1.8.0
