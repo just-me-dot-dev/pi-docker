@@ -8,7 +8,8 @@
 FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 
 # hadolint ignore=DL3018
-RUN apk add --no-cache tinyproxy \
+RUN apk upgrade --no-cache \
+	&& apk add --no-cache tinyproxy \
 	&& find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 
 COPY tinyproxy.conf /etc/tinyproxy/tinyproxy.conf
