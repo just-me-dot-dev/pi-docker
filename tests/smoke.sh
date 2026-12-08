@@ -11,6 +11,7 @@ WORK="$(mktemp -d)"
 SINK="pi-docker-sink"
 export PI_DOCKER_HOME="$WORK/state"
 export PI_DOCKER_LOG_DIR="$WORK/logs"
+export XDG_STATE_HOME="$WORK/xdg"
 trap 'docker rm -f "$SINK" >/dev/null 2>&1; rm -rf "$WORK"' EXIT
 
 fail() {
@@ -48,6 +49,21 @@ in_container 'grep CapEff /proc/self/status' | grep -q '0000000000000000' || fai
 in_container 'grep NoNewPrivs /proc/self/status' | grep -q '1' || fail "no-new-privileges"
 in_container 'touch /usr/x' | grep -q 'Read-only' || fail "root filesystem writable"
 in_container 'touch .git/hooks/x' | grep -q 'Read-only' || fail ".git/hooks writable"
+
+# Check the git protection: .git cannot be swapped out, planted redirects and
+# hooks are moved out when the session ends, and symlinks are not mounted
+in_container 'mv .git .git-old' | grep -q 'busy' || fail ".git can be renamed"
+# shellcheck disable=SC2016 # Expands in the container
+in_container 'cp -R .git .evil && echo "$PWD/.evil" >.git/commondir
+	git init -q sub && echo exit >sub/.git/hooks/post-checkout' >/dev/null
+[ ! -e .git/commondir ] || fail "planted commondir not quarantined"
+[ ! -e sub/.git/hooks/post-checkout ] || fail "planted nested hook not quarantined"
+ls "$XDG_STATE_HOME"/pi-docker/quarantine/*/"$(pwd -P)"/.git/commondir >/dev/null ||
+	fail "quarantined commondir not kept"
+rm -rf .evil sub
+mv .git/hooks .git/hooks.real && ln -s "$WORK" .git/hooks
+in_container 'true' | grep -q 'is a symlink' || fail "symlinked .git/hooks mounted"
+rm .git/hooks && mv .git/hooks.real .git/hooks
 
 # Check the privacy defaults
 # shellcheck disable=SC2016 # Expands in the container
@@ -142,7 +158,7 @@ grep -qx -- '- two' "$REAL_WORK/vault/projects/project.md" || fail "mounts.txt: 
 case "$RW" in *"Read-only"*) ;; *) fail "mounts.txt: ro path in the same folder writable" ;; esac
 [ "$(cat "$REAL_WORK/vault/other.md")" = other ] || fail "mounts.txt: ro path was changed"
 rm "$PI_DOCKER_CONFIG_DIR/mounts.txt"
-for unsafe in "$HOME" "$HOME/.pi-docker" /; do
+for unsafe in "$HOME" "$HOME/.pi-docker" "$HOME/.SSH" "$HOME/.config" /; do
 	REFUSED="$("$WRAPPER" --mount-rw "$unsafe" -- --version 2>&1 || true)"
 	case "$REFUSED" in *"refusing a writable mount"*) ;; *) fail "--mount-rw accepts $unsafe" ;; esac
 done
