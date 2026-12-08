@@ -11,6 +11,7 @@ the damage to the project you started it in.
 | Files outside the project | Only the current directory and `~/.pi-docker` are mounted. Running in `/`, your home directory, a folder above it, or a folder that holds or lies in credentials or pi-docker's own files is refused. Mount sources have their symlinks resolved before they are checked, and the agent cannot plant a symlink that a later session mounts. |
 | Host credentials | `~/.ssh`, `~/.aws`, `~/.gitconfig`, keychains, cloud CLIs and the Docker socket are never mounted. Host variables only pass with `--env`. |
 | Host pi config | The host `~/.pi` is never mounted, so the agent cannot plant extensions, `AGENTS.md` instructions or settings that an unsandboxed pi later loads. |
+| Other projects | A session sees only its own project's sessions. Changes to the shared `~/.pi-docker/agent` that later sessions would load (extensions, skills, prompts, themes, packages, `AGENTS.md`, `SYSTEM.md`, `models.json`, settings other than display and model choices, logins) are reviewed when a session starts and ends, and undone unless you keep them. |
 | The image | Read-only root filesystem. pi is installed as root and owned by root. Nothing the agent installs survives the run. |
 | Privilege escalation | Unprivileged user, all capabilities dropped, `no-new-privileges`, no setuid binaries, no `sudo`. |
 | Host resources | Memory, process and optional CPU limits. tmpfs mounts are size-limited. |
@@ -78,10 +79,16 @@ when you know why pi needs it.
 prose, a key split across lines, an encoded value or your source code itself
 are not masked.
 
-**The login file at the start.** Level 2 trusts every credential in
-`~/.pi-docker/agent/auth.json` when a session starts. The agent can write
-that file, so an agent of an earlier session could plant a key there. Check
-the file if you suspect misuse; `pi-docker` reads it only once per session.
+**Logins you accept.** Level 2 trusts the credentials in
+`~/.pi-docker/agent/auth.json` that you accepted: the ones there at the first
+session, the ones `pi-docker --login` makes, the ones you keep when asked,
+and the tokens of refreshes the proxy saw. The agent can write the file, but
+a key it plants is reported and stays untrusted unless you keep it. Answer
+no unless you added the login yourself.
+
+**Changes during a session.** The state folder is reviewed when a session
+starts and ends. A second session that starts while the first one runs
+reviews what the first agent changed until then.
 
 **The session CA.** Level 2 decrypts all traffic of the agent. The CA key
 stays in the proxy container and a temporary directory on your host, and is

@@ -15,6 +15,7 @@ Set-StrictMode -Version 3.0
 
 # Settings, overridable from the environment
 $Image = if ($env:PI_DOCKER_IMAGE) { $env:PI_DOCKER_IMAGE } else { 'pi-docker:latest' }
+$GateImage = if ($env:PI_DOCKER_GATE_IMAGE) { $env:PI_DOCKER_GATE_IMAGE } else { 'pi-docker-gate:latest' }
 $StateDir = if ($env:PI_DOCKER_HOME) { $env:PI_DOCKER_HOME } else { Join-Path $HOME '.pi-docker' }
 $Memory = if ($env:PI_DOCKER_MEMORY) { $env:PI_DOCKER_MEMORY } else { '4g' }
 $Pids = if ($env:PI_DOCKER_PIDS) { $env:PI_DOCKER_PIDS } else { '1024' }
@@ -56,6 +57,8 @@ Wrapper options:
 
 Environment:
   PI_DOCKER_IMAGE    Image tag (default: pi-docker:latest)
+  PI_DOCKER_GATE_IMAGE  Image that reviews pi's state folder
+                     (default: pi-docker-gate:latest)
   PI_DOCKER_HOME     Host directory mounted as ~/.pi (default: ~/.pi-docker)
   PI_DOCKER_ENGINE   docker or podman (default: auto-detect)
   PI_DOCKER_USER     Value for --user (default: the image user)
@@ -369,6 +372,64 @@ function Invoke-GitReview([string]$When) {
 	Set-Content -LiteralPath $file -Value $current
 }
 
+function Invoke-StateTool([string]$Command, [string]$Stamp = '') {
+	<#
+	.SYNOPSIS
+		Runs the state review of the gate image on pi's state folder, without
+		a network, and returns its output. Only "revert" may write to the
+		folder; Stamp names its quarantine folder.
+	#>
+	$store = Join-Path $StateRoot 'state'
+	New-Item -ItemType Directory -Force -Path $store, $QuarantineDir | Out-Null
+	$agent = Join-Path $StateDir 'agent'
+	$toolArgs = @('--agent', '/state', '--store', '/store')
+	if ($Stamp) { $toolArgs += @('--quarantine', "/quarantine/$Stamp") }
+	$runArgs = @('run', '--rm', '--network', 'none', '--read-only', '--cap-drop', 'ALL',
+		'--security-opt', 'no-new-privileges', '--pids-limit', '64', '--memory', '256m') +
+	$UserArgs + @(
+		'--tmpfs', '/tmp:rw,nosuid,nodev,size=16m',
+		'--mount', (Format-BindMount $agent '/state' -ReadOnly:($Command -ne 'revert')),
+		'--mount', (Format-BindMount $store '/store'),
+		'--mount', (Format-BindMount $QuarantineDir '/quarantine'),
+		'--entrypoint', 'python', $GateImage, '-m', 'pi_gate.state', $Command) + $toolArgs
+	$output = @(& $Engine @runArgs)
+	if ($LASTEXITCODE -ne 0) { Write-Failure "could not review $StateDir" }
+	return $output
+}
+
+function Invoke-StateReview([string]$When) {
+	<#
+	.SYNOPSIS
+		Compares pi's state folder with the state you accepted: logins,
+		instructions, extensions, skills, packages and settings that load code.
+		Every later session of every project would load them, so changes are
+		undone unless you keep them.
+	#>
+	$changes = @(Invoke-StateTool 'scan' | Where-Object { $_ })
+	if ($changes.Count -eq 0) { return }
+	if ($When -eq 'start') { $what = 'since the last pi-docker session' } else { $what = 'during the session' }
+	[Console]::Error.WriteLine("! pi's state folder changed $what")
+	foreach ($line in $changes) {
+		$parts = $line.Split("`t")
+		[Console]::Error.WriteLine("  $($parts[0]) $($parts[1])")
+	}
+	[Console]::Error.WriteLine('  Later sessions of every project would load these.')
+	$keep = $false
+	if (-not [Console]::IsInputRedirected) {
+		$answer = Read-Host '  Keep them? Only if you made these changes yourself. [y/N]'
+		$keep = $answer -match '^(y|yes)$'
+	}
+	if ($keep) {
+		Invoke-StateTool 'accept' | Out-Null
+		return
+	}
+
+	# Undo them: settings come back, files move out, logins stay refused
+	$stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
+	Invoke-StateTool 'revert' $stamp | Out-Null
+	[Console]::Error.WriteLine("  undone; files moved to $(Join-Path $QuarantineDir $stamp)")
+}
+
 function Protect-Git {
 	<#
 	.SYNOPSIS
@@ -424,7 +485,10 @@ while (-not $done -and $i -lt $args.Count) {
 	switch -CaseSensitive ($arg) {
 		'--build' {
 			$buildArgs = @($args | Select-Object -Skip ($i + 1))
-			& $Engine build --tag $Image @buildArgs (Split-Path $PSScriptRoot -Parent)
+			$root = Split-Path $PSScriptRoot -Parent
+			& $Engine build --tag $Image @buildArgs $root
+			if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+			& $Engine build --target gate --tag $GateImage @buildArgs (Join-Path (Join-Path $root 'proxy') 'gate')
 			exit $LASTEXITCODE
 		}
 		'--login' { $Login = $true }
@@ -465,29 +529,46 @@ $Cwd = (Get-Location).ProviderPath
 Test-Workspace $Cwd
 $WorkDir = ConvertTo-ContainerPath $Cwd
 
-# Prepare the persistent pi state directory (login, settings, sessions)
+# Prepare the persistent pi state directory (login, settings, sessions).
+# Each project sees only its own sessions; the folder name is the one pi
+# derives from the working directory.
+& $Engine image inspect $GateImage *> $null
+if ($LASTEXITCODE -ne 0) { Write-Failure "image $GateImage not found; build it with: pi-docker --build" }
 New-Item -ItemType Directory -Force -Path (Join-Path $StateDir 'agent') | Out-Null
 $StateDir = (Resolve-Path $StateDir).ProviderPath
+$SessionSlug = '--' + ($WorkDir.TrimStart('/') -replace '[/\\:]', '-') + '--'
+foreach ($part in @('agent', 'agent/sessions', "agent/sessions/$SessionSlug")) {
+	$path = Join-Path $StateDir $part
+	if ((Test-Path -LiteralPath $path) -and (Get-Item -LiteralPath $path -Force).LinkType) {
+		Write-Failure "$path is a link, which would mount its target; remove it"
+	}
+}
+$SessionDir = Join-Path (Join-Path (Join-Path $StateDir 'agent') 'sessions') $SessionSlug
+New-Item -ItemType Directory -Force -Path $SessionDir | Out-Null
 
 # Choose the user. Podman maps the host user with keep-id; Docker Desktop
 # uses the image user.
 $TmpfsUid = $ImageUid
 $TmpfsGid = $ImageGid
+$UserArgs = @()
 if ($env:PI_DOCKER_USER) {
-	$ExtraArgs.Add('--user')
-	$ExtraArgs.Add($env:PI_DOCKER_USER)
+	$UserArgs = @('--user', $env:PI_DOCKER_USER)
 	$parts = $env:PI_DOCKER_USER.Split(':')
 	$TmpfsUid = $parts[0]
 	if ($parts.Count -gt 1) { $TmpfsGid = $parts[1] }
 }
 elseif (Test-Podman $Engine) {
-	$ExtraArgs.Add('--userns=keep-id')
+	$UserArgs = @('--userns=keep-id')
 }
+foreach ($arg in $UserArgs) { $ExtraArgs.Add($arg) }
 
 # Protect git metadata that would run code on the host later, and check
 # what changed since the last session
 Protect-Git
 Invoke-GitReview 'start'
+
+# Check what changed in pi's state folder since the last session
+Invoke-StateReview 'start'
 
 # Pass the host git identity, so commits are attributed correctly
 if (Get-Command git -ErrorAction SilentlyContinue) {
@@ -535,6 +616,8 @@ $runArgs = @(
 	'--tmpfs', '/tmp:rw,exec,nosuid,nodev,size=1g',
 	'--tmpfs', "${ContainerHome}:rw,exec,nosuid,nodev,size=2g,mode=0700,uid=$TmpfsUid,gid=$TmpfsGid",
 	'--mount', (Format-BindMount $StateDir "$ContainerHome/.pi"),
+	'--tmpfs', "$ContainerHome/.pi/agent/sessions:rw,nosuid,nodev,size=1m,mode=0700,uid=$TmpfsUid,gid=$TmpfsGid",
+	'--mount', (Format-BindMount $SessionDir "$ContainerHome/.pi/agent/sessions/$SessionSlug"),
 	'--mount', (Format-BindMount $Cwd $WorkDir),
 	'--workdir', $WorkDir,
 	'--env', 'TERM',
@@ -545,6 +628,9 @@ $runArgs = @(
 & $Engine @runArgs
 $status = $LASTEXITCODE
 
-# Check what the session changed in the git metadata
+# Check what the session changed in the git metadata and in pi's state
+# folder. A login run trusts the login it made.
 Invoke-GitReview 'end'
+if ($Login) { Invoke-StateTool 'trust-login' | Out-Null }
+Invoke-StateReview 'end'
 exit $status

@@ -71,6 +71,7 @@ class Config:
 	extra_hosts: frozenset[str]
 	categories: tuple[str, ...]
 	auth_file: Path
+	known_file: Path | None
 	credential_envs: tuple[str, ...]
 	log_path: Path | None
 	allow_file: Path
@@ -105,6 +106,7 @@ class Config:
 			env.get("PI_GATE_DLP", " ".join(CATEGORIES)).split()
 		)
 		log: str = env.get("PI_GATE_LOG", "")
+		known: str = env.get("PI_GATE_KNOWN", "")
 		guard: str = env.get("PI_GATE_GUARD_DIR", "/opt/pi-gate/model")
 		return cls(
 			level=int(env.get("PI_GATE_LEVEL", "2")),
@@ -115,6 +117,7 @@ class Config:
 			),
 			categories=categories,
 			auth_file=Path(env.get("PI_GATE_AUTH_FILE", "/etc/pi-gate/auth.json")),
+			known_file=Path(known) if known else None,
 			credential_envs=tuple(env.get("PI_GATE_CREDENTIAL_ENVS", "").split()),
 			log_path=Path(log) if log else None,
 			allow_file=Path(

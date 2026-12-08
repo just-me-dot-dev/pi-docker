@@ -56,6 +56,10 @@ pi-docker            # exactly like pi, but contained
   directory are mounted. Your home directory, SSH keys, cloud credentials and
   the Docker socket stay out of reach.
 - **Persistent login.** Log in once; every later container reuses the login.
+- **Projects stay apart.** A session sees only its own project's sessions,
+  and what an agent changes in the shared state folder (extensions, skills,
+  instructions, settings that load code, logins) is undone unless you keep
+  it, so one project cannot plant code or a login for the next.
 - **Host pi stays clean.** Your host `~/.pi` is never mounted, so the agent
   cannot plant extensions or instructions that an unsandboxed pi would load.
 - **Locked network.** The container has no route to the internet. All traffic
@@ -82,7 +86,8 @@ pi-docker            # exactly like pi, but contained
 |---|---|---|
 | Your project, at the same path as on the host | current directory | read-write |
 | `.git/hooks`, `.git/config` of the project | current directory | **read-only** |
-| `/home/pi/.pi` (login, settings, sessions) | `~/.pi-docker` | read-write |
+| `/home/pi/.pi` (login, settings) | `~/.pi-docker` | read-write, reviewed |
+| `/home/pi/.pi/agent/sessions` | this project's sessions only | read-write |
 | `/home/pi`, `/tmp` | tmpfs, discarded after the run | read-write |
 | Everything else | the image | **read-only** |
 | Your home, `~/.ssh`, `~/.pi`, Docker socket, host variables | — | **not available** |
@@ -518,6 +523,17 @@ The container has its own pi state directory, `~/.pi-docker/agent`, which is
 separate from your host `~/.pi/agent`. Put the settings, skills and prompt
 templates the containerized pi should use there.
 
+Every project shares this folder, so pi-docker reviews it when a session
+starts and ends. Logins, `AGENTS.md`, `SYSTEM.md`, `models.json`, extensions,
+skills, prompts, themes, installed packages and every setting except the
+harmless ones (model, thinking level, theme and other display choices) are
+compared with the state you accepted. A change is listed and undone unless
+you answer `y`: settings get their old values back, files move to
+`~/.local/state/pi-docker/quarantine`, and a new login stays untrusted by the
+proxy. Make such changes on the host and accept them at the next start;
+`pi-docker --login` accepts the login it makes. The first session trusts what
+is already there.
+
 To share a host directory without copying it, mount it read-only; it appears
 at the same path. Then list that path in `~/.pi-docker/agent/settings.json`:
 
@@ -681,6 +697,18 @@ and ends, lists what it found and moves it to
 for changes you made yourself; to restore an item later, move it back from
 the quarantine folder. The first session in a project trusts the hooks that
 are already there.
+</details>
+
+<details>
+<summary><code>pi's state folder changed</code></summary>
+
+Something changed a file or setting in `~/.pi-docker/agent` that later
+sessions of every project would load: an extension, a skill, `AGENTS.md`, a
+package, a setting such as `packages` or `shellCommandPrefix`, or a login.
+Answer `y` only if you made the change yourself, for example by adding a
+skill or logging in with an API key; otherwise pi-docker undoes it. A login
+you did not accept is refused by the proxy; log in again with
+`pi-docker --login`.
 </details>
 
 <details>

@@ -6,6 +6,7 @@ request, such as an attacker's API key planted by a prompt injection.
 """
 
 import base64
+import hashlib
 import json
 from collections.abc import Iterable, Mapping
 from pathlib import Path
@@ -161,21 +162,31 @@ class CredentialStore:
 		"""
 		self.own |= {v for v in values if len(v) >= MIN_LENGTH}
 
-	def load_auth_file(self, path: Path) -> None:
+	def load_auth_file(self, path: Path, known: set[str] | None = None) -> int:
 		"""
-		This method adds every credential in pi's auth.json. A missing or
-		broken file adds nothing.
+		This method adds the credentials in pi's auth.json and returns how
+		many it skipped. With known, a set of SHA-256 hashes, only accepted
+		credentials are added, so a credential an agent planted in the file is
+		not trusted. A missing or broken file adds nothing.
 		"""
 		try:
 			data: object = json.loads(path.read_text())
 		except (OSError, ValueError):
-			return
-		self.add(collect_strings(data))
+			return 0
+		found: set[str] = collect_strings(data)
+		if known is not None:
+			accepted: set[str] = {
+				v for v in found if hashlib.sha256(v.encode()).hexdigest() in known
+			}
+			self.add(accepted)
+			return len(found - accepted)
+		self.add(found)
+		return 0
 
-	def learn_token_response(self, body: str) -> int:
+	def learn_token_response(self, body: str) -> set[str]:
 		"""
-		This method adds the tokens of a login or refresh response and returns
-		how many were new.
+		This method adds the tokens of a refresh response and returns the new
+		ones.
 		"""
 		# Parse the JSON body and keep the token fields
 		try:
@@ -188,9 +199,9 @@ class CredentialStore:
 		for field in _TOKEN_FIELDS:
 			if isinstance(data.get(field), str):
 				tokens.add(data[field])
-		before: int = len(self.own)
-		self.add(tokens)
-		return len(self.own) - before
+		new: set[str] = {t for t in tokens if len(t) >= MIN_LENGTH} - self.own
+		self.add(new)
+		return new
 
 	def foreign(self, credentials: Iterable[str]) -> list[str]:
 		"""

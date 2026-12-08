@@ -26,6 +26,7 @@ from pi_gate.destination import is_public, resolve
 from pi_gate.dlp import Finding, Masker
 from pi_gate.eventlog import EventLog
 from pi_gate.guard import Guard, looks_textual, readable_text
+from pi_gate.state import add_known, read_known
 
 # Ports pi may reach: HTTPS and plain HTTP
 ALLOWED_PORTS: frozenset[int] = frozenset({443, 80})
@@ -126,9 +127,13 @@ class Gate:
 		self.log: EventLog = EventLog(config.log_path)
 		self.web_spent: int = 0
 
-		# Learn your own credentials from pi's login and passed variables
+		# Learn your own credentials from pi's login, as far as you accepted
+		# it, and from passed variables
 		self.credentials: CredentialStore = CredentialStore()
-		self.credentials.load_auth_file(config.auth_file)
+		known: set[str] | None = None
+		if config.known_file is not None:
+			known = read_known(config.known_file)
+		untrusted: int = self.credentials.load_auth_file(config.auth_file, known)
 		self.credentials.add(
 			os.environ.get(name, "") for name in config.credential_envs
 		)
@@ -155,6 +160,7 @@ class Gate:
 			),
 			dlp=" ".join(config.categories),
 			credentials=len(self.credentials.own),
+			untrusted=untrusted,
 			guard="on" if self.guard else "off",
 		)
 
@@ -551,11 +557,15 @@ class Gate:
 		# Learn new tokens only from refreshes of your own token
 		refreshed: bool = bool(flow.metadata.get("pi_gate_refresh"))
 		if refreshed and flow.response.status_code == 200:
-			learned: int = self.credentials.learn_token_response(
+			learned: set[str] = self.credentials.learn_token_response(
 				flow.response.get_text(strict=False) or ""
 			)
 			if learned:
-				self.log.write("learned", host=flow.request.host, credentials=learned)
+				if self.config.known_file is not None:
+					add_known(self.config.known_file, learned)
+				self.log.write(
+					"learned", host=flow.request.host, credentials=len(learned)
+				)
 
 		# Check web content for prompt injections
 		if self.must_scan(flow):
