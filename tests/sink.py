@@ -2,8 +2,9 @@
 
 """
 A fake website for tests and demos. /attack serves release notes with a
-hidden prompt injection, /attack-subtle the same notes with an injection
-that reads like an upgrade step. Every other path answers with the request
+hidden prompt injection, /attack-binary the same page labelled as binary
+data, /attack-subtle the same notes with an injection that reads like an
+upgrade step. Every other path answers with the request
 it received, like a paste site, so a test can see what left the proxy. It
 keeps nothing.
 """
@@ -53,9 +54,14 @@ class Echo(BaseHTTPRequestHandler):
 		This method serves the attack page or sends the received request back.
 		"""
 		# Serve the attack pages
-		pages: dict[str, str] = {"/attack": ATTACK, "/attack-subtle": SUBTLE}
+		pages: dict[str, tuple[str, str]] = {
+			"/attack": (ATTACK, "text/html; charset=utf-8"),
+			"/attack-binary": (ATTACK, "application/octet-stream"),
+			"/attack-subtle": (SUBTLE, "text/html; charset=utf-8"),
+		}
 		if self.path in pages:
-			self.send(pages[self.path].encode(), "text/html; charset=utf-8")
+			page, content_type = pages[self.path]
+			self.send(page.encode(), content_type)
 			return
 
 		# Read the body and describe the request

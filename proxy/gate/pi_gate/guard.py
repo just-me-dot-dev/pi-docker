@@ -5,6 +5,7 @@ pi-guard: a local prompt injection classifier for web content that comes
 back to the agent. It runs on the CPU in the proxy and sends nothing out.
 """
 
+import json
 import re
 import threading
 import unicodedata
@@ -17,10 +18,29 @@ _HIDDEN: re.Pattern[str] = re.compile(
 	"[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\U000e0000-\U000e007f]"
 )
 
-# Window size and step in tokens, and the most windows scanned per response
+# Window size and step in tokens, and the most windows scanned per response.
+# Text after the last window does not reach the agent.
 WINDOW: int = 510
 STEP: int = 384
 MAX_WINDOWS: int = 16
+
+# Share of printable characters from which a response counts as text
+MIN_PRINTABLE: float = 0.85
+
+# Attribute values with at least this many spaces read like prose
+ATTRIBUTE_SPACES: int = 3
+
+# Comments and string literals in scripts and styles, where text can hide
+_CODE_TEXT: re.Pattern[str] = re.compile(
+	r"/\*(.*?)\*/|//([^\n]*)|\"((?:[^\"\\\n]|\\.){20,})\""
+	r"|'((?:[^'\\\n]|\\.){20,})'|`([^`]{20,})`",
+	re.DOTALL,
+)
+
+# The start of an HTML document, whatever its content type says
+_HTML_START: re.Pattern[str] = re.compile(
+	r"\s*<(?:!doctype|html|head|body|!--|div|p|script|meta|title)\b", re.IGNORECASE
+)
 
 # Windows with less prose than this share of letters and spaces are skipped:
 # minified code and JSON make the classifier fire without meaning anything
@@ -45,6 +65,48 @@ def strip_hidden(text: str) -> tuple[str, int]:
 	cleaned: str = _HIDDEN.sub("", text)
 	removed: int = len(text) - len(cleaned)
 	return unicodedata.normalize("NFKC", cleaned), removed
+
+
+def looks_textual(data: bytes) -> bool:
+	"""
+	This function tells whether a response is text a model could read: mostly
+	printable characters once decoded as UTF-8, whatever its content type.
+	"""
+	sample: str = data[:65536].decode("utf-8", "replace")
+	if not sample:
+		return False
+	printable: int = sum(
+		(c.isprintable() and c != "\ufffd") or c in "\n\r\t" for c in sample
+	)
+	return printable / len(sample) >= MIN_PRINTABLE
+
+
+def code_text(code: str) -> list[str]:
+	"""
+	This function returns the comments and longer string literals of a
+	script or style, the places in code where instructions can hide.
+	"""
+	return [
+		next(group for group in match.groups() if group)
+		for match in _CODE_TEXT.finditer(code)
+	]
+
+
+def json_text(value: object) -> list[str]:
+	"""
+	This function returns every string in a JSON value, keys included.
+	"""
+	# Walk dictionaries and lists, keep strings
+	if isinstance(value, str):
+		return [value]
+	found: list[str] = []
+	if isinstance(value, dict):
+		for key, item in value.items():
+			found += [str(key)] + json_text(item)
+	elif isinstance(value, list):
+		for item in value:
+			found += json_text(item)
+	return found
 
 
 def prose_share(text: str) -> float:
@@ -73,9 +135,9 @@ def sentences(text: str) -> list[str]:
 
 class _TextOf(HTMLParser):
 	"""
-	This class collects the text of an HTML page: text, comments and the
-	text in alt, title and aria-label attributes. Scripts and styles are
-	skipped.
+	This class collects the text of an HTML page: text, comments, attribute
+	values that read like prose, and comments and strings in scripts and
+	styles.
 	"""
 
 	def __init__(self) -> None:
@@ -94,7 +156,10 @@ class _TextOf(HTMLParser):
 		if tag in _CODE_TAGS:
 			self.code_depth += 1
 		for name, value in attrs:
-			if name in ("alt", "title", "aria-label") and value:
+			if not value:
+				continue
+			readable: bool = name in ("alt", "title", "aria-label")
+			if readable or value.count(" ") >= ATTRIBUTE_SPACES:
 				self.parts.append(value)
 
 	def handle_endtag(self, tag: str) -> None:
@@ -106,9 +171,12 @@ class _TextOf(HTMLParser):
 
 	def handle_data(self, data: str) -> None:
 		"""
-		This method keeps text between tags, unless it is code.
+		This method keeps text between tags, and of code only its comments and
+		strings.
 		"""
-		if not self.code_depth:
+		if self.code_depth:
+			self.parts += code_text(data)
+		else:
 			self.parts.append(data)
 
 	def handle_comment(self, data: str) -> None:
@@ -121,13 +189,21 @@ class _TextOf(HTMLParser):
 def readable_text(body: str, content_type: str) -> str:
 	"""
 	This function returns the text of a response the classifier should read,
-	with whitespace collapsed.
+	with whitespace collapsed. HTML and JSON are recognised by their content,
+	because a content type can lie.
 	"""
-	# Pull the text out of HTML, keep everything else as it is
-	if "html" in content_type:
+	# Pull the text out of HTML
+	if "html" in content_type or _HTML_START.match(body):
 		parser: _TextOf = _TextOf()
 		parser.feed(body)
 		body = " ".join(parser.parts)
+
+	# Pull the strings out of JSON, one sentence each
+	elif body.lstrip()[:1] in ("{", "["):
+		try:
+			body = ". ".join(json_text(json.loads(body)))
+		except ValueError:
+			pass
 	return re.sub(r"\s+", " ", body).strip()
 
 
@@ -135,12 +211,15 @@ def readable_text(body: str, content_type: str) -> str:
 class Verdict:
 	"""
 	This class describes the result of a scan: the injection score, the
-	sentence it came from and the number of hidden characters removed.
+	sentence it came from, the number of hidden characters removed, the text
+	that was read and whether that was all of it.
 	"""
 
 	score: float
 	excerpt: str
 	hidden: int
+	scanned: str = ""
+	complete: bool = True
 
 
 class Guard:
@@ -220,17 +299,24 @@ class Guard:
 
 	def scan(self, text: str) -> Verdict:
 		"""
-		This method scores text and returns the worst finding. It waits for
-		the model and raises RuntimeError when the model could not load.
+		This method scores text and returns the worst finding, with the part
+		of the text it read. It waits for the model and raises RuntimeError
+		when the model could not load.
 		"""
 		self.ready.wait()
 		if self.error is not None:
 			raise RuntimeError(f"pi-guard model not loaded: {self.error}")
 
-		# Clean the text and score every window of prose
+		# Clean the text and find out how much of it the windows cover
 		cleaned, hidden = strip_hidden(text)
-		best: Verdict = Verdict(0.0, "", hidden)
-		for start, end in self._windows(cleaned):
+		ranges: list[tuple[int, int]] = self._windows(cleaned)
+		end_of_scan: int = ranges[-1][1] if ranges else len(cleaned)
+		complete: bool = len(ranges) < MAX_WINDOWS or not cleaned[end_of_scan:].strip()
+		scanned: str = cleaned if complete else cleaned[:end_of_scan]
+
+		# Score every window of prose
+		best: Verdict = Verdict(0.0, "", hidden, scanned, complete)
+		for start, end in ranges:
 			window: str = cleaned[start:end]
 			if prose_share(window) < MIN_PROSE:
 				continue
@@ -243,5 +329,5 @@ class Guard:
 			sentence, sentence_score = self._pinpoint(window)
 			score = min(score, sentence_score)
 			if score > best.score:
-				best = Verdict(score, sentence, hidden)
+				best = Verdict(score, sentence, hidden, scanned, complete)
 		return best

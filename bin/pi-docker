@@ -723,6 +723,20 @@ warn_unused_hosts() {
 	printf '%s %s%s\n' "$(paint 2 33 "!")" "allowed but never used:" "$(paint 2 "33;1" "$unused")" >&2
 }
 
+# shellcheck disable=SC2329 # Invoked by the exit trap
+report_flagged() {
+	# After a level 3 session, show the pages pi-guard blocked and the
+	# sentence it objected to. The agent only learns that a page was blocked,
+	# so an injection cannot reach it through the refusal.
+	local log="$LOG_DIR/${LOG_FILE:-}" line url excerpt
+	[ -n "${LOG_FILE:-}" ] && [ -f "$log" ] || return 0
+	grep '"action": "flagged"' "$log" | while IFS= read -r line; do
+		url="$(printf '%s' "$line" | sed -nE 's/.*"url": "(([^"\\]|\\.)*)".*/\1/p')"
+		excerpt="$(printf '%s' "$line" | sed -nE 's/.*"excerpt": "(([^"\\]|\\.)*)".*/\1/p')"
+		printf '%s pi-guard blocked %s\n    "%s"\n' "$(paint 2 33 "!")" "$(paint 2 "33;1" "$url")" "$excerpt" >&2
+	done || true
+}
+
 write_tinyproxy_allow() {
 	# Write the tinyproxy allow file: one anchored regex per host
 	local host
@@ -874,7 +888,10 @@ guard_enabled() {
 stop_proxy() {
 	# Remove the proxy, the session network and the run directory
 	[ -n "${SESSION:-}" ] || return 0
-	[ "$LEVEL" -lt 2 ] || warn_unused_hosts
+	if [ "$LEVEL" -ge 2 ]; then
+		warn_unused_hosts
+		report_flagged
+	fi
 	"$ENGINE" rm --force "$PROXY" >/dev/null 2>&1 || true
 	"$ENGINE" network rm "$SESSION_NET" >/dev/null 2>&1 || true
 	rm -rf "$RUN_DIR"

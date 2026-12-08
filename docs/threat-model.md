@@ -21,7 +21,7 @@ the damage to the project you started it in.
 | Known secrets and personal data | Levels 2 and 3: keys, private keys, JWTs, IBANs, card numbers, e-mail addresses, phone numbers and IP addresses are masked in every request before it leaves. |
 | Uploads to web hosts | Levels 2 and 3 (default is 2): the web is read-only. Only `GET` and `HEAD` without a body or trailers reach hosts that are not on your list; WebSockets, URLs over 1024 characters and headers over 4 KiB are refused, and a session may send at most 512 KiB in URLs and headers to such hosts. Bodies the proxy cannot decode are refused, and so is every request the proxy fails to check. Sending data needs a host in `~/.config/pi-docker/allow.txt` or `--allow HOST`. The file stays on your machine and is mounted read-only into the proxy, so the agent cannot edit it. |
 | Your network | Levels 2 and 3: the web is the public internet. Web hosts that resolve to private, loopback, link-local or shared addresses (your LAN, the host, cloud metadata) are refused, and the proxy connects to the address it checked. Level 1 reaches only the allowed hosts. |
-| Prompt injections in web pages | Level 3: pi-guard, a local classifier, reads every web response before the agent does. Flagged pages are blocked; `--trust HOST` skips a host. |
+| Prompt injections in web pages | Level 3: pi-guard, a local classifier, reads every web response that is text before the agent does, whatever its content type, including comments, prose attributes, strings in scripts and JSON. Flagged pages are blocked without repeating the injection to the agent; you see the sentence when the session ends. Pages longer than what pi-guard reads are cut. `--trust HOST` skips a host. |
 
 ## What the container does NOT protect
 
@@ -64,9 +64,15 @@ matters, use level 1, which allows no web at all.
 masked. Allow narrow, and only for the task.
 
 **pi-guard is a classifier.** It misses injections that read like ordinary
-text, and only reads the first 16 windows of 510 tokens of a page. Content
-that does not come from the web, such as a README in the project or a
-dependency, is never scanned.
+text, and text hidden in markup it does not read, such as a tag name or a
+short attribute. It reads at most 16 windows of 510 tokens and cuts the rest
+of a page. Content that does not come from the web, such as a README in the
+project or a dependency, is never scanned.
+
+**Refusals name the host.** When pi tries to send data to a host that is not
+allowed, the refusal tells pi how you can allow it, and pi passes that on.
+An injected agent does the same for the attacker's host. Allow a host only
+when you know why pi needs it.
 
 **Masking is pattern matching.** It finds the listed formats. A password in
 prose, a key split across lines, an encoded value or your source code itself
