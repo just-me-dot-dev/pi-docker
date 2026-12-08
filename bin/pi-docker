@@ -247,15 +247,22 @@ within() {
 
 protected_paths() {
 	# Print the host paths the agent must never write to: credentials, shell
-	# startup files, autostart folders, and pi-docker's own state and settings
-	local name
+	# startup files, autostart folders, the configuration of pi on the host,
+	# and pi-docker's own state and settings. Folders and files that the host
+	# pi configuration links to count too, such as skills kept in a notes
+	# repository.
+	local name link
 	for name in .ssh .gnupg .aws .azure .kube .docker .netrc .gitconfig .git-credentials \
-		.config/git .config/gh .config/gcloud .pi .pi-docker .zshrc .zshenv .zprofile .zlogin \
-		.bashrc .bash_profile .bash_login .profile .config/fish .local/bin bin \
+		.config/git .config/gh .config/gcloud .pi .agents .pi-docker .zshrc .zshenv .zprofile \
+		.zlogin .bashrc .bash_profile .bash_login .profile .config/fish .local/bin bin \
 		Library/LaunchAgents .config/autostart .config/systemd; do
 		printf '%s\n' "$HOME/$name"
 	done
 	printf '%s\n' "$STATE_DIR" "$CONFIG_DIR" "$STATE_ROOT" "$LOG_DIR"
+	find "$HOME/.pi" "$HOME/.agents" -maxdepth 3 -type l 2>/dev/null | while IFS= read -r link; do
+		resolve_path "$link"
+		printf '\n'
+	done || true
 }
 
 protected_clash() {

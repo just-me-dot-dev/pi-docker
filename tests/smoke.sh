@@ -174,6 +174,13 @@ for unsafe in "$HOME" "$HOME/.pi-docker" "$HOME/.SSH" "$HOME/.config" /; do
 	case "$REFUSED" in *"refusing a writable mount"*) ;; *) fail "--mount-rw accepts $unsafe" ;; esac
 done
 
+# Check that a folder the host pi configuration links to, such as skills or
+# extensions kept in a notes repository, is refused as the workspace
+mkdir -p "$WORK/fakehome/.pi/agent" "$WORK/notes/agent/extensions"
+ln -s "$WORK/notes/agent/extensions" "$WORK/fakehome/.pi/agent/extensions"
+LINKED="$(cd "$WORK/notes" && HOME="$WORK/fakehome" "$WRAPPER" -- --version 2>&1 || true)"
+case "$LINKED" in *"refusing to mount"*) ;; *) fail "a folder the host pi links to is mounted" ;; esac
+
 # Check level 2: a foreign key for the provider is refused
 FOREIGN="sk-ant-api03-$(printf 'evil%.0s' 1 2 3 4 5 6 7 8)"
 in_container "curl -s -m 10 -H 'x-api-key: $FOREIGN' https://api.anthropic.com/v1/files" |
