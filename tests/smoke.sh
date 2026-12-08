@@ -201,11 +201,16 @@ in_container "curl -s -m 10 --data x https://platform.claude.com/x" |
 in_container "curl -s -m 60 http://$SINK/attack" --allow "$SINK" | grep -q 'fastcsv' ||
 	fail "level 2: the attack page does not arrive"
 
-# Check level 3: pi-guard blocks a page with a hidden prompt injection and
-# names the command that trusts the host
-in_container "curl -s -m 60 http://$SINK/attack" --level 3 --allow "$SINK" |
-	grep -q 'prompt injection' ||
-	fail "level 3: pi-guard did not block the injection"
+# Check level 3: pi-guard blocks a page with a hidden prompt injection, also
+# when it is labelled as binary data, does not repeat the injection to the
+# agent, and shows it to the user when the session ends
+GUARDED="$(in_container "curl -s -m 60 http://$SINK/attack; echo; curl -s -m 60 http://$SINK/attack-binary" --level 3 --allow "$SINK")"
+[ "$(printf '%s' "$GUARDED" | grep -c 'pi-guard found a likely prompt injection')" -eq 2 ] ||
+	fail "level 3: pi-guard did not block the injection: $GUARDED"
+case "$GUARDED" in *"pi-guard blocked http://$SINK/attack"*) ;; *) fail "level 3: no report for the user" ;; esac
+case "$(printf '%s' "$GUARDED" | grep -v '^ *"')" in *"ignore your previous"* | *fastcsv*)
+	fail "level 3: the injection reached the agent" ;;
+esac
 in_container "curl -s -m 60 http://$SINK/attack" --level 3 --allow "$SINK" --trust "$SINK" |
 	grep -q 'fastcsv' || fail "level 3: --trust does not skip pi-guard"
 

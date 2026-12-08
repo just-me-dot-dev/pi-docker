@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.10.6
+
+- security: let pi-guard read every response that is text, whatever its
+  content type; pages labelled as event streams, binary data or scripts
+  reached pi unread, and streamed pages were never scanned
+- security: let pi-guard read comments and strings in scripts and styles,
+  attributes that read like prose, and the strings of JSON
+- security: cut a page after the part pi-guard read, instead of passing the
+  rest unread
+- security: stop repeating the flagged sentence to the agent, which handed
+  it the injection; pi-docker shows it to you when the session ends
+- warn in the refusal text that a prompt injection asks for `--allow` too
+
 ## v0.10.5
 
 - security: make the level 2 and 3 proxy fail closed. A request it cannot
