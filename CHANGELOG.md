@@ -10,7 +10,9 @@
   remove pip from the proxy image; this fixes high OpenSSL, tar, zstd,
   urllib3 and msgpack findings
 - scan all four images in CI, and fail on fixable high findings in the
-  proxies
+  proxies; `.trivyignore.yaml` documents the one finding that is not a
+  problem
+- keep uv's download cache out of the proxy images
 - pin ruff and PSScriptAnalyzer in CI, and let Dependabot update the npm
   lock
 

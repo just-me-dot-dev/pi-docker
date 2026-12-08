@@ -30,14 +30,16 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/pi-gate/.venv \
 	UV_LINK_MODE=copy \
 	UV_PYTHON_DOWNLOADS=never
 
-# Install the locked dependencies, then the addon itself. uv is mounted for
-# the build only and never ends up in the image.
+# Install the locked dependencies, then the addon itself. uv and its cache
+# are mounted for the build only and never end up in the image.
 COPY pyproject.toml uv.lock ./
 RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
+	--mount=type=cache,target=/root/.cache/uv \
 	uv sync --frozen --no-dev --no-install-project
 COPY pi_gate ./pi_gate
 COPY entry.py ./
 RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
+	--mount=type=cache,target=/root/.cache/uv \
 	uv sync --frozen --no-dev \
 	&& find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 
@@ -68,6 +70,7 @@ FROM gate AS guard
 # Add the classifier's libraries to the same environment
 USER 0:0
 RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
+	--mount=type=cache,target=/root/.cache/uv \
 	uv sync --frozen --no-dev --extra guard
 
 # pi-guard's classifier: ProtectAI DeBERTa v3 prompt injection v2 (Apache
