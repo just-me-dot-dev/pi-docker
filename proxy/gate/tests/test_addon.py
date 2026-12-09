@@ -225,6 +225,37 @@ def test_secrets_are_masked_in_body_path_and_headers(gate: Gate) -> None:
 	assert json.loads(flow.request.get_text())
 
 
+def test_tool_output_with_a_git_remote_stays_valid_json(gate: Gate) -> None:
+	"""
+	The output of git remote -v, with a tab before the address, leaves the
+	proxy as the same valid JSON.
+	"""
+	text: str = "origin\tgit@code.home:nnxms/repo.git (fetch)\nroot@example.org"
+	body: bytes = json.dumps({"messages": [{"content": text}]}).encode()
+	flow: http.HTTPFlow = request("example.com", "/", body)
+	asyncio.run(gate.request(flow))
+	assert flow.response is None
+	sent: str = json.loads(flow.request.get_text())["messages"][0]["content"]
+	assert "git@code.home:nnxms/repo.git" in sent
+	assert "root@example.org" not in sent
+
+
+def test_masking_that_breaks_json_blocks_the_request(
+	gate: Gate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+	"""
+	When masking would turn a valid JSON body into an invalid one, the
+	request does not leave.
+	"""
+	broken: str = '{"a": "\\M"}'
+	monkeypatch.setattr(
+		gate.masker, "mask", lambda text, keep=frozenset(): (broken, [object()])
+	)
+	flow: http.HTTPFlow = request("example.com", "/", b'{"a": "b"}')
+	asyncio.run(gate.request(flow))
+	assert blocked(flow)
+
+
 def test_own_token_stays_in_its_header(gate: Gate) -> None:
 	"""
 	Your own token is not masked in the Authorization header.

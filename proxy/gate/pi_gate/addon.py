@@ -7,6 +7,7 @@ judge a request, the request does not leave.
 """
 
 import asyncio
+import json
 import os
 
 from mitmproxy import http, tcp, udp
@@ -463,9 +464,22 @@ class Gate:
 		if content:
 			body, found = self.masker.mask(content.decode("latin-1"))
 			if found:
+				self.require_same_syntax(content, body)
 				request.set_content(body.encode("latin-1"))
 				findings += found
 		return findings
+
+	def require_same_syntax(self, original: bytes, masked: str) -> None:
+		"""
+		This method raises an error when masking turned a valid JSON body into
+		an invalid one. The gate then blocks the request, because a broken body
+		is rejected by the provider and poisons the whole session.
+		"""
+		try:
+			json.loads(original)
+		except ValueError:
+			return
+		json.loads(masked)
 
 	async def server_connect(self, data: server_hooks.ServerConnectionHookData) -> None:
 		"""
