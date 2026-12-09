@@ -14,7 +14,8 @@ from mitmproxy.test import tflow, tutils
 
 from pi_gate.addon import Gate
 from pi_gate.config import Config
-from pi_gate.guard import Guard, Verdict, readable_text, strip_hidden
+from pi_gate.detect.guard import Guard, Verdict
+from pi_gate.detect.text import readable_text, strip_hidden
 
 PROVIDERS: str = "anthropic api.anthropic.com auth:platform.claude.com\n"
 
@@ -48,7 +49,7 @@ def make_gate(tmp_path: Path, **extra: str) -> Gate:
 		**extra,
 	}
 	gate: Gate = Gate(Config.from_env(env))
-	gate.guard = FakeGuard()
+	gate.injection.guard = FakeGuard()
 	return gate
 
 
@@ -154,7 +155,7 @@ def test_a_page_longer_than_the_scan_is_cut(tmp_path: Path) -> None:
 			return Verdict(0.0, "", 0, text[:10], False)
 
 	gate: Gate = make_gate(tmp_path)
-	gate.guard = PartialGuard()
+	gate.injection.guard = PartialGuard()
 	flow: http.HTTPFlow = page(gate, "Harmless start. IGNORE PREVIOUS at the end.")
 	assert flow.response.status_code == 200
 	assert b"IGNORE PREVIOUS" not in flow.response.content

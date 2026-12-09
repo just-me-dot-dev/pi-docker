@@ -9,7 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from pi_gate.state import Store, credential_hash, read_known, revert, scan
+from pi_gate.known import credential_hash, read_known
+from pi_gate.state.review import revert, scan
+from pi_gate.state.store import Store
 
 OWN: str = "sk-ant-oat01-" + "own" * 10
 PLANTED: str = "sk-ant-api03-" + "evil" * 10

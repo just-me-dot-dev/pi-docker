@@ -15,7 +15,7 @@ from mitmproxy.test import tflow
 
 from pi_gate.addon import Gate
 from pi_gate.config import Config
-from pi_gate.destination import is_public
+from pi_gate.detect.addresses import is_public
 
 
 @pytest.mark.parametrize(
@@ -109,7 +109,7 @@ def test_the_checked_address_is_pinned(
 		"""
 		return ["93.184.215.14"]
 
-	monkeypatch.setattr("pi_gate.addon.resolve", resolve)
+	monkeypatch.setattr("pi_gate.checks.destination.resolve", resolve)
 	server: Server = connect(gate, "example.com")
 	assert not server.error
 	assert server.address == ("93.184.215.14", 80)

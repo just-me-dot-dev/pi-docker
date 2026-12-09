@@ -8,7 +8,7 @@ import json
 
 import pytest
 
-from pi_gate.dlp import Masker, placeholder, valid_card, valid_iban
+from pi_gate.detect.dlp import Masker, placeholder, valid_card, valid_iban
 
 # Fake secrets in the formats of the real ones
 SECRETS: dict[str, str] = {

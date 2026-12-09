@@ -794,14 +794,17 @@ Allow local scripts for your user:
 ```text
 Dockerfile              hardened image
 bin/pi-docker           wrapper for macOS, Linux, WSL and Git Bash
+lib/                    its modules, one concern each
 bin/pi-docker.ps1       wrapper for Windows PowerShell
 npm/                    the pi release, its dependency tree locked
 proxy/providers.txt     model providers and their hosts
 proxy/tinyproxy/        level 1 egress proxy image
-proxy/gate/             level 2 and 3 egress proxy image, the pi-gate addon,
-                        pi-guard, and the review of the state folder
+proxy/gate/             level 2 and 3 egress proxy image: the pi-gate addon
+                        (hooks, checks/, detect/ with pi-guard) and the
+                        review of the state folder (state/)
 tests/sink.py           fake website with an attack page for tests and demos
 tests/smoke.sh          checks the hardening against a built image
+docs/architecture.md    how the parts fit together
 docs/threat-model.md    what is and is not protected
 ```
 

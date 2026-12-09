@@ -376,7 +376,7 @@ def test_an_error_in_a_check_blocks(
 		"""
 		raise KeyError("bug")
 
-	monkeypatch.setattr(gate, "read_only", broken)
+	monkeypatch.setattr(gate.web, "allows", broken)
 	flow: http.HTTPFlow = get("docs.python.org")
 	asyncio.run(gate.request(flow))
 	assert blocked(flow)
