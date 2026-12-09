@@ -34,14 +34,6 @@ jobs:
         working-directory: proxy/gate
         run: uv run pytest -q
 
-      - name: PSScriptAnalyzer
-        shell: pwsh
-        run: |
-          Install-PSResource PSScriptAnalyzer -Version 1.25.0 -TrustRepository -Quiet
-          $issues = Invoke-ScriptAnalyzer -Path bin/pi-docker.ps1 -Severity Warning,Error
-          $issues | Format-Table -AutoSize
-          if ($issues) { exit 1 }
-
   build:
     strategy:
       fail-fast: false

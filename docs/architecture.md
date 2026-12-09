@@ -66,8 +66,7 @@ One session, in the order of `main` in `lib/run.sh`:
 6. Run pi. Then review git metadata and the state folder again; the exit
    trap reports and removes the proxy and the session network.
 
-`bin/pi-docker.ps1` is a separate wrapper for Windows PowerShell without
-network levels.
+On Windows, the same wrapper runs in WSL or Git Bash.
 
 ## The gate
 

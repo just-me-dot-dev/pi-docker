@@ -65,7 +65,7 @@ pi-docker            # exactly like pi, but contained
 - **Locked network.** The container has no route to the internet. All traffic
   goes through a proxy: pi may read the public web, but only your model
   provider and the hosts you allow take data, and what reads can carry is
-  limited. The PowerShell wrapper has no network levels yet.
+  limited.
 - **No foreign keys, no leaked secrets.** The proxy only lets your own
   credentials reach the provider, and masks API keys, IBANs, card numbers,
   e-mail addresses, phone numbers and IP addresses before they leave.
@@ -77,7 +77,8 @@ pi-docker            # exactly like pi, but contained
   host run code, and moves it into a quarantine folder.
 - **Resource limits.** Memory, process and optional CPU limits.
 - **Privacy defaults.** pi's install report and version check are turned off.
-- **Cross-platform.** macOS, Linux and Windows, with Docker or Podman.
+- **Cross-platform.** macOS, Linux and Windows (WSL or Git Bash), with Docker
+  or Podman.
 - **Reproducible.** Base images pinned by digest, pi and its whole
   dependency tree locked with hashes and installed without install scripts,
   multi-arch (amd64 and arm64), built locally from source.
@@ -98,8 +99,8 @@ pi-docker            # exactly like pi, but contained
 ## Quick start
 
 **Requirements:** Docker (Docker Desktop, OrbStack, Colima or Docker Engine)
-or Podman. On macOS and Linux, bash; the macOS system bash 3.2 works. On
-Windows, PowerShell 5.1 or 7.
+or Podman. bash; the macOS system bash 3.2 works. On Windows, use WSL or
+Git Bash.
 
 ```sh
 # 1. Get the code and build the image
@@ -123,7 +124,7 @@ To type `pi-docker` (or just `pi`) instead of the full path, see
 Make the wrapper available in every terminal.
 
 <details open>
-<summary><b>zsh and bash</b> (macOS, Linux, WSL)</summary>
+<summary><b>zsh and bash</b> (macOS, Linux, WSL, Git Bash)</summary>
 
 Add the `bin` directory to your `PATH` in `~/.zshrc` (zsh, the macOS default)
 or `~/.bashrc` (bash):
@@ -149,28 +150,6 @@ alias pi='pi-docker'
 Open a new terminal or run `source ~/.zshrc`. The alias shadows a pi
 installed on the host; reach that one with `command pi`. Aliases only apply
 to interactive shells, so scripts still call the real `pi`.
-
-</details>
-
-<details>
-<summary><b>PowerShell</b> (Windows)</summary>
-
-Open your profile with `notepad $PROFILE` (create it first with
-`New-Item -Force $PROFILE` if it does not exist) and add:
-
-```powershell
-# pi-docker: run pi in a hardened container
-function pi-docker { & "$HOME\path\to\pi-docker\bin\pi-docker.ps1" @args }
-
-# Optional: make the container your default pi
-function pi { pi-docker @args }
-```
-
-If Windows refuses to run scripts, allow local scripts for your user once:
-
-```powershell
-Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
-```
 
 </details>
 
@@ -207,10 +186,6 @@ pi-docker --shell                          # bash in the container, for debuggin
 | `--env NAME` | Pass the host variable `NAME` into the container. Repeatable. Skipped with a warning when it is not set. |
 | `--unsafe-git` | Do not protect `.git` and do not check it for planted code. |
 | `--help` | Show the wrapper help. |
-
-> [!NOTE]
-> PowerShell removes a bare `--` from the arguments. Quote it:
-> `pi-docker '--' --help`.
 
 ## Configuration
 
@@ -675,9 +650,8 @@ not in a public issue.
 | Linux (Docker Engine) | `bin/pi-docker` | Runs as your UID and GID, so new files belong to you. |
 | Linux (Podman) | `bin/pi-docker` | Used when Docker is missing; runs with `--userns=keep-id`. |
 | Linux (rootless Docker) | `bin/pi-docker` | Set `PI_DOCKER_USER=0:0`. This maps to your own user, but pi has root rights inside the container. Podman is the better choice. |
-| Windows (Docker Desktop) | `bin/pi-docker.ps1` | `C:\code\app` appears as `/c/code/app`. Network shares cannot be mounted. No network levels yet: the network is open. Use WSL or Git Bash for level 1. |
 | Windows (WSL) | `bin/pi-docker` | Behaves like Linux. |
-| Windows (Git Bash) | `bin/pi-docker` | Works; use Windows Terminal rather than mintty for the terminal UI. |
+| Windows (Git Bash) | `bin/pi-docker` | Works; `C:\code\app` appears as `/c/code/app`. Use Windows Terminal rather than mintty for the terminal UI. |
 
 Copying from pi uses OSC 52, so it reaches your host clipboard in terminals
 that support it. Pasting images from the clipboard into pi does not work in
@@ -782,20 +756,12 @@ The container has a 4 GB memory limit, which includes files in `/tmp` and
 `/home/pi`. Raise it, for example `PI_DOCKER_MEMORY=8g pi-docker`.
 </details>
 
-<details>
-<summary>Windows: "running scripts is disabled on this system"</summary>
-
-Allow local scripts for your user:
-`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
-</details>
-
 ## Development
 
 ```text
 Dockerfile              hardened image
 bin/pi-docker           wrapper for macOS, Linux, WSL and Git Bash
 lib/                    its modules, one concern each
-bin/pi-docker.ps1       wrapper for Windows PowerShell
 npm/                    the pi release, its dependency tree locked
 proxy/providers.txt     model providers and their hosts
 proxy/tinyproxy/        level 1 egress proxy image
@@ -816,7 +782,7 @@ bin/pi-docker --build && tests/smoke.sh
 (cd proxy/gate && uv run pytest)
 ```
 
-CI lints the scripts (shellcheck, hadolint, PSScriptAnalyzer), builds the
+CI lints the scripts (shellcheck, hadolint, ruff), builds the
 images natively on amd64 and arm64, runs the smoke test and scans every
 image with Trivy. Changes are listed in the [changelog](CHANGELOG.md).
 
