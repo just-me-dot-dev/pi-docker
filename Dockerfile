@@ -47,14 +47,13 @@ RUN case "$TARGETARCH" in \
 		arm64) gh_sha="$GH_SHA256_ARM64"; gt_sha="$GT_SHA256_ARM64" ;; \
 		*) echo "unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
 	esac \
-	&& cd /tmp \
-	&& curl -fsSL -o gh.tar.gz "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${TARGETARCH}.tar.gz" \
-	&& echo "$gh_sha  gh.tar.gz" | sha256sum -c - \
-	&& tar -xzf gh.tar.gz --strip-components=2 -C /usr/local/bin "gh_${GH_VERSION}_linux_${TARGETARCH}/bin/gh" \
-	&& curl -fsSL -o gt "https://gitea.com/gitea/cli/releases/download/v${GT_VERSION}/gitea-cli-${GT_VERSION}-linux-${TARGETARCH}" \
-	&& echo "$gt_sha  gt" | sha256sum -c - \
-	&& install -m 0755 gt /usr/local/bin/gt \
-	&& rm -f gh.tar.gz gt
+	&& curl -fsSL -o /tmp/gh.tar.gz "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${TARGETARCH}.tar.gz" \
+	&& echo "$gh_sha  /tmp/gh.tar.gz" | sha256sum -c - \
+	&& tar -xzf /tmp/gh.tar.gz --strip-components=2 -C /usr/local/bin "gh_${GH_VERSION}_linux_${TARGETARCH}/bin/gh" \
+	&& curl -fsSL -o /tmp/gt "https://gitea.com/gitea/cli/releases/download/v${GT_VERSION}/gitea-cli-${GT_VERSION}-linux-${TARGETARCH}" \
+	&& echo "$gt_sha  /tmp/gt" | sha256sum -c - \
+	&& install -m 0755 /tmp/gt /usr/local/bin/gt \
+	&& rm -f /tmp/gh.tar.gz /tmp/gt
 
 # Install pi as root, so the agent cannot modify its own code. The release
 # and its whole dependency tree are locked with hashes in npm/, and no
