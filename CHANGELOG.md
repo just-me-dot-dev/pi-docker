@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.14.2
+
+- fix the hadolint warning SC2174 that failed the lint job: create the
+  extension folder with `mkdir -p` and set its mode with `chmod`
+
 ## v0.14.1
 
 - the smoke test no longer fails when you start a session while it runs:
