@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.10.14
+
+- the smoke test no longer reads your own `~/.config/pi-docker`, and proxies
+  of sessions that already run no longer fail it
+
 ## v0.10.13
 
 - split the wrapper into modules in `lib/`, one concern each; `bin/pi-docker`

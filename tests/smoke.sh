@@ -12,7 +12,12 @@ SINK="pi-docker-sink"
 export PI_DOCKER_HOME="$WORK/state"
 export PI_DOCKER_LOG_DIR="$WORK/logs"
 export XDG_STATE_HOME="$WORK/xdg"
+export PI_DOCKER_CONFIG_DIR="$WORK/config"
 trap 'docker rm -f "$SINK" >/dev/null 2>&1; rm -rf "$WORK"' EXIT
+
+# Sessions that already run on this machine are not the test's
+PROXIES_BEFORE="$(docker ps -aq --filter label=pi-docker.session | sort)"
+NETWORKS_BEFORE="$(docker network ls -q --filter label=pi-docker.session | sort)"
 
 fail() {
 	# Print a failure and exit
@@ -132,7 +137,6 @@ done
 
 # Check the allow file: a host in it takes data at every level, and --save
 # and --list work
-export PI_DOCKER_CONFIG_DIR="$WORK/config"
 mkdir -p "$PI_DOCKER_CONFIG_DIR"
 printf '# my hosts\nexample.com\n' >"$PI_DOCKER_CONFIG_DIR/allow.txt"
 for level in 1 2 3; do
@@ -246,8 +250,9 @@ in_container "$(http_code https://example.com)" --open-network | grep -qx 200 ||
 	fail "level 0: network not open"
 
 # Check that every session cleaned up its proxy and network
-[ -z "$(docker ps -aq --filter label=pi-docker.session)" ] || fail "proxy left behind"
-[ -z "$(docker network ls -q --filter label=pi-docker.session)" ] ||
+[ "$(docker ps -aq --filter label=pi-docker.session | sort)" = "$PROXIES_BEFORE" ] ||
+	fail "proxy left behind"
+[ "$(docker network ls -q --filter label=pi-docker.session | sort)" = "$NETWORKS_BEFORE" ] ||
 	fail "session network left behind"
 
 echo "smoke test passed"
