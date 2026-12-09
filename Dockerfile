@@ -73,7 +73,11 @@ RUN usermod --login pi --home /home/pi --move-home node \
 # must trust it. The identity is a fallback; the wrapper passes the host one.
 RUN git config --system safe.directory '*' \
 	&& git config --system user.name "pi-docker" \
-	&& git config --system user.email "pi-docker@localhost"
+	&& git config --system user.email "pi-docker@localhost" \
+	&& git config --system init.defaultBranch main \
+	&& git config --system pull.rebase false \
+	&& git config --system fetch.prune true \
+	&& git config --system push.autoSetupRemote true
 
 # SSH does not work in the sandbox: there are no keys, and the only way out is
 # an HTTP proxy. Say so, so the agent does not hunt for workarounds. Git finds

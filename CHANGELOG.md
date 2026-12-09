@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.16.0
+
+- `.git/config` is writable in the container, so `git pull`, `push -u` and
+  `remote add` work; `--strict-git` brings the read-only mount back. The
+  review of the git metadata checks the project's own config when a session
+  starts and ends: keys that run commands and remote URLs with a helper
+  (`ext::`) are removed, the file is copied to the quarantine folder, and
+  remotes and branches stay. `.git/hooks` stays read-only
+- the image sets `push.autoSetupRemote`, `pull.rebase=false`, `fetch.prune`
+  and `init.defaultBranch=main`, so git writes the config less often
+
 ## v0.15.0
 
 - add forges: `~/.config/pi-docker/forges.toml` lists GitHub and Gitea

@@ -44,7 +44,7 @@ They are plain bash 3.2 and share globals; `lib/settings.sh` sets them all.
 | `platform.sh` | Docker or Podman, Windows paths, hashing, random ids |
 | `paths.sh` | Symlink resolution and the paths the agent must never get |
 | `mounts.sh` | `--mount-ro`, `--mount-rw` and `mounts.txt` |
-| `git.sh` | Mounts `.git` safely and reviews it before and after a session |
+| `git.sh` | Mounts `.git` safely and reviews it, config included, before and after a session |
 | `state.sh` | Prepares `~/.pi-docker` and reviews it before and after a session |
 | `hosts.sh` | Provider hosts, the allow file, `--allow`, `--save`, `--list` |
 | `forge.sh` | Checks the forges file and gives the agent's tools their placeholders |

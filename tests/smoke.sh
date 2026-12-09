@@ -66,6 +66,23 @@ mv .git/hooks .git/hooks.real && ln -s "$WORK" .git/hooks
 in_container 'true' | grep -q 'is a symlink' || fail "symlinked .git/hooks mounted"
 rm .git/hooks && mv .git/hooks.real .git/hooks
 
+# Check that git can write .git/config in the container: branch tracking and
+# remotes stay, keys that run commands and remote helper URLs are taken out
+# when the session ends, and --strict-git keeps the file read-only
+in_container 'git config branch.main.remote origin &&
+	git remote add origin http://example.com/a/b.git &&
+	git remote add evil "ext::sh -c id" &&
+	git config core.fsmonitor "touch /tmp/x"' >/dev/null
+[ "$(git config --get branch.main.remote)" = origin ] || fail "git config: safe key lost"
+[ "$(git config --get remote.origin.url)" = http://example.com/a/b.git ] ||
+	fail "git config: remote lost"
+[ -z "$(git config --get core.fsmonitor || true)" ] || fail "git config: fsmonitor kept"
+[ -z "$(git config --get remote.evil.url || true)" ] || fail "git config: ext:: url kept"
+ls "$XDG_STATE_HOME"/pi-docker/quarantine/*/"$(pwd -P)"/.git/config >/dev/null ||
+	fail "git config: changed config not kept in quarantine"
+in_container 'git config user.signingkey x' --strict-git | grep -q 'busy' ||
+	fail "--strict-git: config writable"
+
 # Check that SSH says why it does not work, for ssh itself and for git
 in_container 'ssh git@code.home' | grep -q 'not available in this sandbox' ||
 	fail "ssh stub missing"

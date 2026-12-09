@@ -15,7 +15,7 @@ the damage to the project you started it in.
 | The image | Read-only root filesystem. pi is installed as root and owned by root. Nothing the agent installs survives the run. |
 | Privilege escalation | Unprivileged user, all capabilities dropped, `no-new-privileges`, no setuid binaries, no `sudo`. |
 | Host resources | Memory, process and optional CPU limits. tmpfs mounts are size-limited. |
-| Git metadata | `.git/hooks` and `.git/config` are read-only, and `.git` is a mount point of its own, so it cannot be renamed or replaced. A `.git` file of a worktree or submodule is read-only. Everything else git would read config or hooks from (a `commondir`, submodules in `.git/modules`, worktrees, nested repositories) is checked when a session starts and ends; hooks, links, redirects and config keys that run commands are moved to a quarantine folder unless you keep them. |
+| Git metadata | `.git/hooks` is read-only, and `.git` is a mount point of its own, so it cannot be renamed or replaced. A `.git` file of a worktree or submodule is read-only. `.git/config` is writable, so git can pull, push and add remotes; it is checked when a session starts and ends against a list of keys known not to run code. Other keys and remote URLs with a helper (`ext::`) are removed, unless you keep them, after the config is copied to the quarantine folder. Everything else git would read config or hooks from (a `commondir`, submodules in `.git/modules`, worktrees, nested repositories) is checked too; hooks, links, redirects and config keys that run commands are moved to the quarantine folder unless you keep them. `--strict-git` keeps `.git/config` read-only as well. |
 | Network exposure | No ports are published, except the OAuth callback ports during `--login`, and then only on `127.0.0.1`. |
 | Uploads to arbitrary hosts | Levels 1, 2 and 3: pi sits on an internal network without a route out, and a proxy per session is its only way out. Level 1 lets only the provider hosts and `--allow` hosts through; levels 2 and 3 let any public host be read but only those hosts take data. External names do not resolve inside the container, so DNS cannot carry data out directly. The smoke test checks this for Docker; check it with `tests/smoke.sh` before you rely on it with another engine, such as Podman. |
 | Uploads to the provider with foreign keys | Level 2 (default): requests to provider hosts must carry your own credentials, learned from pi's login and `--env` at the start and from refreshes of your own token. Repeated keys, keys in the body and uploads without a key are refused, and cookies are removed. Login hosts take nothing but a refresh of your own token, so the agent can neither upload to them nor make the proxy learn an attacker's token. |
@@ -40,9 +40,10 @@ changes to such files before you run them on the host. Better still, run them
 in the container (`pi-docker --shell`).
 
 **Git metadata while a session runs.** The check runs when a session starts
-and when it ends. In between, the agent can write a `commondir` or a nested
-repository with a hook, and git on your host runs it if it reads the project
-before the session ends, for example a shell prompt in another terminal or an
+and when it ends. In between, the agent can write a `commondir`, a nested
+repository with a hook, or a config key that runs a command (`.git/config` is
+writable, unless you use `--strict-git`), and git on your host runs it if it
+reads the project before the session ends, for example a shell prompt in another terminal or an
 editor that shows git status. Do not run git in a project from the host while
 pi works in it, or start pi-docker in a fresh clone.
 
@@ -145,6 +146,7 @@ container with the same rights as the agent.
 
 | Option | Risk |
 |---|---|
+| `.git/config` writable (default) | Until the session ends, the config can hold a key that runs a command on your host. Do not run git in the project on the host meanwhile, or use `--strict-git`. |
 | `--unsafe-git` | The agent can install git hooks and config that run on your host, and nothing checks for them. |
 | `--open-network`, `--level 0` | The agent can reach and upload to any host. |
 | `--allow HOST` | The agent can send data to `HOST`. |

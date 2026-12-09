@@ -34,7 +34,9 @@ Wrapper options:
                      (paths that are always mounted go in
                      ~/.config/pi-docker/mounts.txt, "ro" or "rw" first)
   --env NAME         Pass the host variable NAME into the container (repeatable)
-  --unsafe-git       Do not mount .git/hooks and .git/config read-only
+  --strict-git       Mount .git/config read-only too, so git inside the
+                     container cannot write it (pull, push -u, remote add)
+  --unsafe-git       Do not protect .git/hooks and do not check .git
   --help             Show this help
 
 Environment:
@@ -90,6 +92,7 @@ parse_args() {
 	LOGIN=0
 	SHELL_MODE=0
 	UNSAFE_GIT=0
+	STRICT_GIT=0
 	EXTRA_ARGS=()
 	PASSED_ENVS=""
 	ALLOW_FLAGS=""
@@ -126,6 +129,7 @@ parse_args() {
 			shift
 			;;
 		--shell) SHELL_MODE=1 ;;
+		--strict-git) STRICT_GIT=1 ;;
 		--unsafe-git) UNSAFE_GIT=1 ;;
 		--mount-ro)
 			[ $# -ge 2 ] || die "--mount-ro needs a path"
