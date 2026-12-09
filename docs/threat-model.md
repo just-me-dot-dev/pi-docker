@@ -151,6 +151,7 @@ container with the same rights as the agent.
 | `--open-network`, `--level 0` | The agent can reach and upload to any host. |
 | `--allow HOST` | The agent can send data to `HOST`. |
 | `mounts.txt` | Every listed path is readable by the agent, and so by your model provider. |
+| `--mount-rw-unsafe`, `rw!` in `mounts.txt` | Like `--mount-rw`, but the checks for protected paths and git repositories are skipped. The agent can plant extensions, skills or git hooks that run on your host later. Use only for folders you review yourself. |
 | `rw` in `mounts.txt`, `--mount-rw` | The agent can change those files. Anything your unsandboxed tools later read from them, notes included, can carry an injection into those sessions. Commits stay on you: folders that hold a git repository are never mounted writable. |
 | `allow_delete = true` | The agent can delete any branch that is not protected, including branches of others and sources of open pull requests. Protected branches, tags and repositories stay out of reach; restore a deleted branch from a clone or the forge. |
 | `allow_merge = true` | The agent can merge its own pull requests. Review depends on the forge's branch protection. |

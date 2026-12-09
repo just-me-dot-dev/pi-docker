@@ -33,6 +33,10 @@ Wrapper options:
   --mount-rw PATH    Mount PATH read-write at the same path (repeatable)
                      (paths that are always mounted go in
                      ~/.config/pi-docker/mounts.txt, "ro" or "rw" first)
+  --mount-rw-unsafe PATH
+                     Like --mount-rw, but skip the checks for code the host
+                     could run (extensions, git repositories). Home is still
+                     refused. In mounts.txt: "rw!" first
   --env NAME         Pass the host variable NAME into the container (repeatable)
   --strict-git       Mount .git/config read-only too, so git inside the
                      container cannot write it (pull, push -u, remote add)
@@ -142,6 +146,12 @@ parse_args() {
 			refuse_rw_mount "$(resolve_path "$2")"
 			[ -e "$2" ] || die "no such path: $2"
 			add_mount "$2" rw
+			shift
+			;;
+		--mount-rw-unsafe)
+			[ $# -ge 2 ] || die "--mount-rw-unsafe needs a path"
+			[ -e "$2" ] || die "no such path: $2"
+			add_mount "$2" rw!
 			shift
 			;;
 		--env)
