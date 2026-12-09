@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.13.0
+
+- add `pi-docker --update`: set pi to the newest release, lock it and
+  rebuild the images in one step
+- tell at session start and after it when a newer pi exists; the host asks
+  the npm registry once a day in the background, and
+  `PI_DOCKER_UPDATE_CHECK=0` turns it off
+- `pi update` inside the container now points to `pi-docker --update`
+
 ## v0.12.0
 
 - print a progress line for each step until pi starts, with the seconds so

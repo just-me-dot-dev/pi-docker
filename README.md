@@ -174,6 +174,7 @@ pi-docker --shell                          # bash in the container, for debuggin
 | Option | Description |
 |---|---|
 | `--build [args]` | Build the images. Extra arguments go to `docker build`. |
+| `--update [args]` | Update pi to the newest release, lock it and rebuild the images. |
 | `--level N` | Network level, see [Network](#network). `2` (default): the web is read-only. `3` adds pi-guard. `1`: model provider only. `0`: open network. |
 | `--trust HOST` | Level 3: do not scan the pages of `HOST` with pi-guard. Repeatable. |
 | `--open-network` | Same as `--level 0`. |
@@ -542,14 +543,33 @@ pi-docker --mount-ro ~/.agents/skills
 The image never updates itself. The pi release and every package it
 depends on are locked with their hashes in
 [`npm/package-lock.json`](npm/package-lock.json); the build installs exactly
-that tree and runs no install scripts. To change the pi version, edit
-[`npm/package.json`](npm/package.json), update the lock and rebuild:
+that tree and runs no install scripts.
+
+When a session starts, `pi-docker` tells you if a newer pi exists:
+
+```text
+pi-docker: pi 1.9.0 is available, the image has 1.8.0. Update with: pi-docker --update
+```
+
+The host asks the npm registry once a day, in the background, so starting pi
+never waits. The request carries nothing about you or your pi; pi itself
+still makes no version check from inside the container. Turn the notice off
+with `PI_DOCKER_UPDATE_CHECK=0`.
+
+To update, run on the host:
 
 ```sh
-(cd npm && npm install --package-lock-only --omit=dev)
-pi-docker --build                 # the locked version
-pi-docker --build --no-cache      # also pull the latest security updates
+pi-docker --update                # newest pi, locked, images rebuilt
+pi-docker --update --no-cache     # also pull the latest security updates
 ```
+
+`--update` sets `npm/package.json` to the newest release, rewrites the lock
+(with npm from the host, or in a throwaway Node.js container) and rebuilds
+the images. If locking fails, the old version stays. To pick a specific
+version, edit `npm/package.json` and run
+`(cd npm && npm install --package-lock-only --omit=dev)` and
+`pi-docker --build` yourself. `--build --no-cache` alone refreshes only the
+distribution's security updates.
 
 Base images are pinned by digest in the Dockerfiles, the builds apply the
 distribution's security updates, and Dependabot proposes updates for the
@@ -586,6 +606,7 @@ off the ones that are not needed:
 | Install report to `pi.dev` | pi version, OS, Node.js version, CPU architecture; once per pi version | **off** | `PI_TELEMETRY` |
 | Attribution headers to OpenRouter, NVIDIA NIM and OpenCode | that the request comes from pi | **off** | `PI_TELEMETRY` |
 | Version check at `pi.dev` | pi version, OS, Node.js version, CPU architecture | **off** | `PI_SKIP_VERSION_CHECK` |
+| New-release notice by the wrapper, on the host, once a day | a plain request to `registry.npmjs.org`, nothing about you or pi | on | `PI_DOCKER_UPDATE_CHECK` |
 | Model catalog refresh | the request itself | on | `PI_OFFLINE` |
 | Analytics | experimental first-run setup only | off (opt-in) | `enableAnalytics` setting |
 

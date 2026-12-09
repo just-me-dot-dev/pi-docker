@@ -112,6 +112,7 @@ main() {
 	choose_user
 	check_images
 	step "options and images checked"
+	refresh_latest_cache
 
 	# Check the working directory and prepare pi's state folder
 	CWD="$(pwd -P)"
@@ -145,6 +146,7 @@ main() {
 	route_through_proxy
 	[ "$LEVEL" -lt 1 ] || step "proxy ready"
 	step "launching pi"
+	notify_update
 
 	# Run pi, then check what the session changed. A login run trusts the
 	# login it made.
@@ -152,5 +154,6 @@ main() {
 	review_git end
 	[ "$LOGIN" -eq 0 ] || state_tool trust-login
 	review_state end
+	notify_update
 	exit "$STATUS"
 }
