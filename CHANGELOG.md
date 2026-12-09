@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.11.0
+
+- breaking: remove the PowerShell wrapper `bin/pi-docker.ps1`; on Windows,
+  run `bin/pi-docker` in WSL or Git Bash, which also gives you the network
+  levels the PowerShell wrapper never had
+
 ## v0.10.14
 
 - the smoke test no longer reads your own `~/.config/pi-docker`, and proxies

