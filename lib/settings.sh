@@ -45,6 +45,7 @@ CPUS="${PI_DOCKER_CPUS:-}"
 CONTAINER_HOME="/home/pi"
 IMAGE_UID="1000"
 IMAGE_GID="1000"
+NOTICE_EXTENSION="/usr/local/lib/pi-docker/update-notice.ts"
 
 # OAuth callback ports of pi's providers (OpenAI 1455, Radius 1456,
 # Anthropic 53692). Providers with a random port fall back to pasting the URL.

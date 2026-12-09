@@ -545,16 +545,19 @@ depends on are locked with their hashes in
 [`npm/package-lock.json`](npm/package-lock.json); the build installs exactly
 that tree and runs no install scripts.
 
-When a session starts, `pi-docker` tells you if a newer pi exists:
+When a newer pi exists, `pi-docker` tells you inside pi: a warning at the
+top of the session and a footer line, `update available: pi-docker --update`.
+It repeats the notice in the terminal after you leave pi.
 
 ```text
-pi-docker: pi 1.9.0 is available, the image has 1.8.0. Update with: pi-docker --update
+Warning: pi 1.9.0 is available, the image has 1.8.0. Update with: pi-docker --update
 ```
 
 The host asks the npm registry once a day, in the background, so starting pi
-never waits. The request carries nothing about you or your pi; pi itself
-still makes no version check from inside the container. Turn the notice off
-with `PI_DOCKER_UPDATE_CHECK=0`.
+never waits. The request carries nothing about you or your pi. A small
+extension in the image, `image/update-notice.ts`, only shows the text the
+wrapper hands over; it makes no request. pi's own check at `pi.dev` stays off.
+Turn the notice off with `PI_DOCKER_UPDATE_CHECK=0`.
 
 To update, run on the host:
 
