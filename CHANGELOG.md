@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.17.0
+
+- `--mount-rw-unsafe PATH` and `rw!` in `mounts.txt` mount a path writable
+  without the protected-path and git checks, for folders such as a notes
+  repository that hold extensions and git repositories. Home stays refused
+
 ## v0.16.0
 
 - `.git/config` is writable in the container, so `git pull`, `push -u` and

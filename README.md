@@ -190,6 +190,7 @@ pi-docker --shell                          # bash in the container, for debuggin
 | `--login` | Publish the OAuth callback ports for this run. This run uses an open network. See [Authentication](#authentication). |
 | `--shell` | Start `bash` in the container instead of pi. |
 | `--mount-ro PATH` | Also mount `PATH` read-only, at the same path. Repeatable. |
+| `--mount-rw-unsafe PATH` | Like `--mount-rw`, but without the checks for protected paths and git repositories. Only your home folder and folders above it are still refused. In `mounts.txt` write `rw!` before the path. You accept that the agent can plant code your host runs later. |
 | `--env NAME` | Pass the host variable `NAME` into the container. Repeatable. Skipped with a warning when it is not set. |
 | `--strict-git` | Mount `.git/config` read-only too. Git in the container then cannot write it (`git pull` tracking, `git remote add`). |
 | `--unsafe-git` | Do not protect `.git` and do not check it for planted code. |

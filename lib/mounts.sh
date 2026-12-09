@@ -1,16 +1,18 @@
 # shellcheck shell=bash
 #
-# Extra mounts: --mount-ro, --mount-rw and the mounts file.
+# Extra mounts: --mount-ro, --mount-rw, --mount-rw-unsafe and the mounts file.
 
 refuse_rw_mount() {
 	# Refuse writable mounts the agent could use to run code on your host: your
 	# home folder or a folder above it, credentials, shell startup files,
-	# pi-docker's own files, and git metadata. $1 must be resolved.
+	# pi-docker's own files, and git metadata. $1 must be resolved. With "unsafe"
+	# as $2 only the home folder check applies: the caller accepts the risk.
 	local path="$1" clash
 	load_protected_paths
 	if holds_home "$path"; then
 		die "refusing a writable mount of $path: it holds your home folder"
 	fi
+	[ "${2:-}" != unsafe ] || return 0
 	if clash="$(protected_clash "$path")"; then
 		die "refusing a writable mount of $path: it touches $clash, which the agent could use to run code on your host"
 	fi
@@ -26,7 +28,8 @@ refuse_rw_mount() {
 
 add_mount() {
 	# Mount a file or folder at the same path in the container: read-only,
-	# or read-write when the second argument is "rw". The source has its
+	# read-write when it is "rw", or read-write without the code-execution
+	# checks when it is "rw!". The source has its
 	# symlinks resolved, so the checks see what is really mounted.
 	local path src dir mode="${2:-ro}"
 	src="$(resolve_path "$1")"
@@ -36,8 +39,12 @@ add_mount() {
 		dir="$(cd "$(dirname "$1")" && pwd -P)"
 		path="${dir%/}/$(basename "$1")"
 	fi
-	if [ "$mode" = rw ]; then
-		refuse_rw_mount "$src"
+	if [ "$mode" = rw ] || [ "$mode" = rw! ]; then
+		if [ "$mode" = rw! ]; then
+			refuse_rw_mount "$src" unsafe
+		else
+			refuse_rw_mount "$src"
+		fi
 		EXTRA_ARGS+=(--mount "$(bind_mount "$src" "$(container_path "$path")")")
 	else
 		EXTRA_ARGS+=(--mount "$(bind_mount "$src" "$(container_path "$path")" ro)")
@@ -60,6 +67,7 @@ add_config_mounts() {
 		case "$line" in
 		"ro "*) line="${line#ro }" ;;
 		"rw "*) mode=rw; line="${line#rw }" ;;
+		"rw! "*) mode=rw!; line="${line#rw! }" ;;
 		esac
 		line="$(printf '%s' "$line" | sed 's/^[[:space:]]*//')"
 
