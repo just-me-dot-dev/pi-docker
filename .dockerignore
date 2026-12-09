@@ -1,4 +1,5 @@
-# The Dockerfile copies only the locked pi release. Keep everything else out.
+# The Dockerfile copies only the locked pi release and the ssh stub. Keep everything else out.
 *
 !npm/package.json
 !npm/package-lock.json
+!image/ssh-stub

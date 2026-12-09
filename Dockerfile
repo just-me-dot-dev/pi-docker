@@ -54,13 +54,8 @@ RUN git config --system safe.directory '*' \
 # SSH does not work in the sandbox: there are no keys, and the only way out is
 # an HTTP proxy. Say so, so the agent does not hunt for workarounds. Git finds
 # this stub as its ssh command.
-COPY <<'STUB' /usr/local/bin/ssh
-#!/bin/sh
-echo "pi-docker: SSH is not available in this sandbox, by design. The container has no SSH keys, and its only way out is the HTTP proxy. Do not look for a workaround. Tell the user to run git fetch, pull and push on the host, or to use an HTTPS remote that is allowed with pi-docker --allow HOST." >&2
-exit 255
-STUB
-RUN chmod 0755 /usr/local/bin/ssh \
-	&& ln -s ssh /usr/local/bin/scp \
+COPY --chmod=0755 image/ssh-stub /usr/local/bin/ssh
+RUN ln -s ssh /usr/local/bin/scp \
 	&& ln -s ssh /usr/local/bin/sftp
 
 # Remove setuid and setgid bits, so nothing can gain privileges
