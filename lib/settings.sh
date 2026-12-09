@@ -24,8 +24,10 @@ PROVIDERS="${PI_DOCKER_PROVIDERS:-anthropic}"
 ALLOW="${PI_DOCKER_ALLOW:-}"
 CONFIG_DIR="${PI_DOCKER_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/pi-docker}"
 ALLOW_FILE="$CONFIG_DIR/allow.txt"
+FORGES_FILE="$CONFIG_DIR/forges.toml"
 TILDE='~'
 ALLOW_FILE_SHORT="${ALLOW_FILE/#"$HOME"/$TILDE}"
+FORGES_FILE_SHORT="${FORGES_FILE/#"$HOME"/$TILDE}"
 
 # Colours only on a terminal, decided once because command substitutions
 # have a pipe as stdout

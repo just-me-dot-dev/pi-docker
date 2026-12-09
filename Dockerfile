@@ -32,6 +32,29 @@ RUN apt-get update \
 
 COPY --from=uv /uv /uvx /usr/local/bin/
 
+# The forge CLIs: gh for GitHub and gt for Gitea. Pinned releases, checked
+# against their SHA-256. They get no token in the sandbox; the gate adds it
+# on the way out, for the repositories in your forges file.
+ARG TARGETARCH
+ARG GH_VERSION=2.106.1
+ARG GH_SHA256_AMD64=1bbab1a7006c882dcfb729ea48dd592958b0a681b38da26692018f941955266d
+ARG GH_SHA256_ARM64=b661012cb007e5bb27ddc95946c1a4280d266f93af0c99cae7623b7480b72024
+ARG GT_VERSION=2.1.0
+ARG GT_SHA256_AMD64=9213ab0a6b955f92e8e5e6cbcff811c58d53762cac96e7a84c79061deb0c010d
+ARG GT_SHA256_ARM64=a97d1bd0a3690ab6a642bf4b239bbb1ba5f2e20f06dd4664322b826780f5449e
+RUN case "$TARGETARCH" in \
+		amd64) gh_sha="$GH_SHA256_AMD64"; gt_sha="$GT_SHA256_AMD64" ;; \
+		arm64) gh_sha="$GH_SHA256_ARM64"; gt_sha="$GT_SHA256_ARM64" ;; \
+		*) echo "unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
+	esac \
+	&& curl -fsSL -o /tmp/gh.tar.gz "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${TARGETARCH}.tar.gz" \
+	&& echo "$gh_sha  /tmp/gh.tar.gz" | sha256sum -c - \
+	&& tar -xzf /tmp/gh.tar.gz --strip-components=2 -C /usr/local/bin "gh_${GH_VERSION}_linux_${TARGETARCH}/bin/gh" \
+	&& curl -fsSL -o /tmp/gt "https://gitea.com/gitea/cli/releases/download/v${GT_VERSION}/gitea-cli-${GT_VERSION}-linux-${TARGETARCH}" \
+	&& echo "$gt_sha  /tmp/gt" | sha256sum -c - \
+	&& install -m 0755 /tmp/gt /usr/local/bin/gt \
+	&& rm -f /tmp/gh.tar.gz /tmp/gt
+
 # Install pi as root, so the agent cannot modify its own code. The release
 # and its whole dependency tree are locked with hashes in npm/, and no
 # install scripts run.
@@ -49,11 +72,15 @@ RUN usermod --login pi --home /home/pi --move-home node \
 # must trust it. The identity is a fallback; the wrapper passes the host one.
 RUN git config --system safe.directory '*' \
 	&& git config --system user.name "pi-docker" \
-	&& git config --system user.email "pi-docker@localhost"
+	&& git config --system user.email "pi-docker@localhost" \
+	&& git config --system init.defaultBranch main \
+	&& git config --system pull.rebase false \
+	&& git config --system fetch.prune true \
+	&& git config --system push.autoSetupRemote true
 
 # SSH does not work in the sandbox: there are no keys, and the only way out is
 # an HTTP proxy. Say so, so the agent does not hunt for workarounds. Git finds
-# this stub as its ssh command.
+# this stub as its ssh command. Pushing goes over HTTPS with the forges file.
 COPY --chmod=0755 image/ssh-stub /usr/local/bin/ssh
 RUN ln -s ssh /usr/local/bin/scp \
 	&& ln -s ssh /usr/local/bin/sftp
@@ -73,6 +100,9 @@ ENV HOME=/home/pi \
 	PI_TELEMETRY=0 \
 	PI_SELF_UPDATE_COMMAND="echo pi-docker: leave pi and run pi-docker --update on the host" \
 	PI_CLIPBOARD_OSC52=1 \
+	GIT_TERMINAL_PROMPT=0 \
+	GH_PROMPT_DISABLED=1 \
+	GH_NO_UPDATE_NOTIFIER=1 \
 	NO_UPDATE_NOTIFIER=1 \
 	NPM_CONFIG_UPDATE_NOTIFIER=false
 

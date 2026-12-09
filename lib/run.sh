@@ -125,6 +125,7 @@ main() {
 	# reads the login at its start, so this comes before the proxy starts.
 	review_state start
 	step "state review done"
+	prepare_forges
 	[ "$LEVEL" -lt 1 ] || start_proxy
 	[ "$LEVEL" -lt 1 ] || step "proxy starting"
 
@@ -137,6 +138,7 @@ main() {
 	# Collect the run arguments; Git Bash would rewrite container paths into
 	# Windows paths
 	pass_git_identity
+	add_forge_env
 	add_session_options
 	add_update_notice
 	add_config_mounts

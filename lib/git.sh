@@ -7,9 +7,10 @@
 protect_git() {
 	# Mount the project's git metadata so the agent cannot make git on the
 	# host run code: .git becomes a mount point that cannot be renamed or
-	# replaced, hooks and config are read-only, and a .git file of a
-	# worktree or submodule is read-only. Symlinks are refused, because the
-	# engine would mount whatever they point to.
+	# replaced, hooks are read-only (config too with --strict-git, otherwise
+	# it is reviewed when the session ends), and a .git file of a worktree
+	# or submodule is read-only. Symlinks are refused, because the engine
+	# would mount whatever they point to.
 	local git="$CWD/.git" part
 	PROTECTED_GIT=""
 	[ "$UNSAFE_GIT" -eq 0 ] || return 0
@@ -31,7 +32,7 @@ protect_git() {
 	PROTECTED_GIT="$git"
 	EXTRA_ARGS+=(--mount "$(bind_mount "$git" "$WORKDIR/.git")")
 	EXTRA_ARGS+=(--mount "$(bind_mount "$git/hooks" "$WORKDIR/.git/hooks" ro)")
-	if [ -f "$git/config" ]; then
+	if [ "$STRICT_GIT" -eq 1 ] && [ -f "$git/config" ]; then
 		EXTRA_ARGS+=(--mount "$(bind_mount "$git/config" "$WORKDIR/.git/config" ro)")
 	fi
 }
@@ -50,31 +51,48 @@ item_hash() {
 
 unsafe_git_keys() {
 	# Print the keys of a git config file that are not on the list of keys
-	# known not to run code, one per line. Without git on the host, nothing
+	# known not to run code, one per line. A URL that names a remote helper
+	# (ext::, fd::, ...) is not safe either. Without git on the host, nothing
 	# can run them.
-	local key
+	local entry key value
 	command -v git >/dev/null 2>&1 || return 0
-	git config --file "$1" --name-only --list 2>/dev/null | while IFS= read -r key; do
+	git config --file "$1" --list -z 2>/dev/null | while IFS= read -r -d '' entry; do
+		key="${entry%%$'\n'*}"
+		value=""
+		case "$entry" in *$'\n'*) value="${entry#*$'\n'}" ;; esac
 		case "$(lower "$key")" in
 		core.repositoryformatversion | core.filemode | core.bare | core.logallrefupdates | \
 			core.ignorecase | core.precomposeunicode | core.symlinks | core.worktree | \
 			core.autocrlf | core.eol | core.quotepath | core.sharedrepository | \
 			extensions.objectformat | extensions.worktreeconfig | \
-			remote.*.url | remote.*.pushurl | remote.*.fetch | remote.*.tagopt | \
-			branch.*.remote | branch.*.merge | branch.*.rebase | \
-			submodule.*.url | submodule.*.active | user.name | user.email | \
-			init.defaultbranch | gc.auto | pull.rebase | fetch.prune | push.default) ;;
+			remote.*.fetch | remote.*.push | remote.*.tagopt | remote.*.prune | \
+			branch.*.remote | branch.*.pushremote | branch.*.merge | branch.*.rebase | \
+			branch.*.description | submodule.*.active | user.name | user.email | \
+			init.defaultbranch | gc.auto | pull.rebase | pull.ff | fetch.prune | \
+			fetch.prunetags | push.default | push.autosetupremote) ;;
+		remote.*.url | remote.*.pushurl | submodule.*.url)
+			case "$value" in *::*) printf '%s\n' "$key" ;; esac
+			;;
 		*) printf '%s\n' "$key" ;;
 		esac
 	done || true
+}
+
+strip_unsafe_git_keys() {
+	# Remove every unsafe key from the git config file $1, so the rest of
+	# the file, the remotes and branches, stays
+	local key
+	unsafe_git_keys "$1" | while IFS= read -r key; do
+		git config --file "$1" --unset-all "$key" || true
+	done
 }
 
 risky_gitdir() {
 	# Print every part of the git directory $1 that could make git on the host
 	# run code, with the reason, one per line. Only a git directory below
 	# $2/worktrees or $2/modules may have a commondir, and it must point at
-	# $2. Config and hooks of the protected main repository are read-only and
-	# skipped.
+	# $2. Hooks of the protected main repository are read-only and skipped,
+	# and so is its config with --strict-git.
 	local dir="$1" parent="$2" file key common
 
 	# A commondir makes git read config and hooks from another folder
@@ -87,7 +105,9 @@ risky_gitdir() {
 
 	# Config keys that run commands
 	for file in config config.worktree; do
-		[ "$dir" != "$PROTECTED_GIT" ] || [ "$file" != config ] || continue
+		if [ "$STRICT_GIT" -eq 1 ] && [ "$dir" = "$PROTECTED_GIT" ] && [ "$file" = config ]; then
+			continue
+		fi
 		if [ -L "$dir/$file" ]; then
 			printf '%s\t%s\n' "$dir/$file" "is a symlink"
 			continue
@@ -183,7 +203,13 @@ review_git() {
 		printf '%s\n' "$new" | while IFS=$'\t' read -r item reason _; do
 			[ -e "$item" ] || [ -L "$item" ] || continue
 			mkdir -p "$stamp$(dirname "$item")"
-			mv "$item" "$stamp$item"
+			if [ "$item" = "$CWD/.git/config" ] && [ -f "$item" ] && [ ! -L "$item" ]; then
+				# Keep the project's config, take out only the unsafe keys
+				cp "$item" "$stamp$item"
+				strip_unsafe_git_keys "$item"
+			else
+				mv "$item" "$stamp$item"
+			fi
 		done
 		printf '  %s moved to %s\n' "$(paint 2 32 "✓")" "${stamp/#"$HOME"/$TILDE}" >&2
 		current="$(git_scan)"

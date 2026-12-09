@@ -71,10 +71,15 @@ pi-docker            # exactly like pi, but contained
   e-mail addresses, phone numbers and IP addresses before they leave.
 - **Prompt injection scanner (opt-in).** At level 3, a local classifier
   (pi-guard) reads every page before pi does.
-- **Git protection.** `.git/hooks` and `.git/config` are read-only and `.git`
-  cannot be swapped out. When a session starts and ends, pi-docker checks
-  the git metadata of the project for anything that would make git on your
-  host run code, and moves it into a quarantine folder.
+- **Push without handing out a token.** `git`, `gh` and `gt` work for the
+  repositories you list; the proxy adds the token, and the agent only sees a
+  placeholder.
+- **Git protection.** `.git/hooks` is read-only and `.git` cannot be swapped
+  out; git inside the container can write `.git/config` (pull, push,
+  remotes). When a session starts and ends, pi-docker checks the git metadata
+  of the project, config included, for anything that would make git on your
+  host run code. Unsafe config keys are taken out and the rest stays; other
+  findings go to a quarantine folder.
 - **Resource limits.** Memory, process and optional CPU limits.
 - **Privacy defaults.** pi's install report and version check are turned off.
 - **Cross-platform.** macOS, Linux and Windows (WSL or Git Bash), with Docker
@@ -88,7 +93,8 @@ pi-docker            # exactly like pi, but contained
 | Path in the container | Source | Access |
 |---|---|---|
 | Your project, at the same path as on the host | current directory | read-write |
-| `.git/hooks`, `.git/config` of the project | current directory | **read-only** |
+| `.git/hooks` of the project | current directory | **read-only** |
+| `.git/config` of the project | current directory | read-write, reviewed (read-only with `--strict-git`) |
 | `/home/pi/.pi` (login, settings) | `~/.pi-docker` | read-write, reviewed |
 | `/home/pi/.pi/agent/sessions` | this project's sessions only | read-write |
 | `/home/pi`, `/tmp` | tmpfs, discarded after the run | read-write |
@@ -185,6 +191,7 @@ pi-docker --shell                          # bash in the container, for debuggin
 | `--shell` | Start `bash` in the container instead of pi. |
 | `--mount-ro PATH` | Also mount `PATH` read-only, at the same path. Repeatable. |
 | `--env NAME` | Pass the host variable `NAME` into the container. Repeatable. Skipped with a warning when it is not set. |
+| `--strict-git` | Mount `.git/config` read-only too. Git in the container then cannot write it (`git pull` tracking, `git remote add`). |
 | `--unsafe-git` | Do not protect `.git` and do not check it for planted code. |
 | `--help` | Show the wrapper help. |
 
@@ -207,7 +214,7 @@ The wrapper reads these environment variables:
 | `PI_DOCKER_WEB_BUDGET` | `512k` | Bytes of URLs and headers a level 2 or 3 session may send to hosts that are not allowed. |
 | `PI_DOCKER_PROVIDERS` | `anthropic` | Model providers to allow, separated by spaces. Names from [`proxy/providers.txt`](proxy/providers.txt). |
 | `PI_DOCKER_ALLOW` | none | Hosts pi may send data to, separated by spaces. |
-| `PI_DOCKER_CONFIG_DIR` | `~/.config/pi-docker` | Folder of the allow file, `allow.txt`. |
+| `PI_DOCKER_CONFIG_DIR` | `~/.config/pi-docker` | Folder of the allow file, `allow.txt`, and the forges file, `forges.toml`. |
 | `PI_DOCKER_TRUST` | none | Hosts pi-guard skips at level 3, separated by spaces. |
 | `PI_DOCKER_HOME` | `~/.pi-docker` | Host directory mounted as `~/.pi` in the container. |
 | `PI_DOCKER_ENGINE` | auto | `docker` or `podman`. Docker is preferred when both exist. |
@@ -275,8 +282,48 @@ SSH does not work in the container, at any level above 0: there are no SSH
 keys inside, and the only way out is the HTTP proxy, which refuses other
 ports and raw TCP. `ssh`, `scp` and `sftp` are a stub that says so, so pi
 does not look for workarounds. pi commits and branches inside the container;
-run `git fetch`, `git pull` and `git push` on the host. For a remote inside
-the container, use an HTTPS remote and `--allow` its host.
+to push from it, use an HTTPS remote and the forges file below, or run
+`git push` on the host.
+
+### Pushing and forge CLIs (GitHub, Gitea)
+
+At levels 2 and 3, pi can push branches and work with issues and pull
+requests, with `git`, `gh` (GitHub) and `gt` (Gitea). The token stays on your
+host: the container gets a placeholder, and the proxy adds the real token to
+requests for the repositories you list. Put them in
+`~/.config/pi-docker/forges.toml`, readable by you only (`chmod 600`):
+
+```toml
+[[forge]]
+flavor = "gitea"             # "gitea" or "github"
+host = "code.home"           # github: always "github.com"
+token = "..."                # a token for a bot user, scoped to these repos
+repos = ["jay/pi-docker"]    # OWNER/NAME, or "jay/*" for all repos of an owner
+# protected = ["main", "master"]   # branches pi may not push to (default)
+# allow_http = true          # only for a Gitea without HTTPS on your network
+# allow_merge = true         # pi may also merge pull requests (default: no)
+# allow_delete = true        # pi may also delete branches that are not protected
+# port = 3000                # if the forge is not on 80 (http) or 443 (https)
+```
+
+pi may then, for those repositories only:
+
+- clone, fetch and pull, and push **branches** (no tags, not to `protected`
+  branches, deleting only with `allow_delete = true`);
+- read the repository through the API, and create and edit issues, pull
+  requests and comments with `gh` and `gt`.
+
+pi may not merge (unless `allow_merge = true`), delete branches (unless
+`allow_delete = true`), approve, delete repositories or tags, change
+settings, hooks, keys or secrets,
+or read secrets. Requests for other repositories on the same host carry no
+token and follow the read-only rules of the web. Use a token with the least
+scope the work needs, and branch protection on the forge: the proxy cannot
+see a force push. The [threat model](docs/threat-model.md) lists what is and
+is not covered. `pi-docker --list` shows the forges of a session.
+
+Remotes must be HTTPS. Git in the container can change them
+(`git remote set-url origin https://...`).
 
 ### Why level 1 is not enough
 
@@ -701,9 +748,11 @@ expose SSH keys and credentials, so it is refused. `cd` into a project first.
 <details>
 <summary><code>could not write config file .git/config: Device or resource busy</code></summary>
 
-`.git/config` is read-only on purpose, so the agent cannot set hooks or
-filters that run on your host. Run that `git config` or `git remote` command on
-the host, or start with `--unsafe-git` if you accept the risk.
+You started with `--strict-git`, which keeps `.git/config` read-only so the
+agent cannot set hooks or filters that run on your host. Run that
+`git config` or `git remote` command on the host, or start without
+`--strict-git`: then git can write the file, and pi-docker removes unsafe
+keys when the session ends.
 </details>
 
 <details>
@@ -711,11 +760,14 @@ the host, or start with `--unsafe-git` if you accept the risk.
 
 Something added a hook, a git directory redirect (`commondir`), a symlink or a
 config key that runs a command (`core.fsmonitor`, `core.pager`, a filter
-driver, ...) to the project's git metadata: to a nested repository, a
-submodule or a worktree. Git on your host would run it, for example when
+driver, ...) or a remote URL that names a helper (`ext::...`) to the
+project's git metadata: to its config, a nested repository, a submodule or a
+worktree. Git on your host would run it, for example when
 your shell prompt calls `git status`. pi-docker checks when a session starts
 and ends, lists what it found and moves it to
-`~/.local/state/pi-docker/quarantine` unless you answer `y`. Answer `y` only
+`~/.local/state/pi-docker/quarantine` unless you answer `y`. For the
+project's own `.git/config`, only the unsafe keys are removed and the file
+is copied to the quarantine first; remotes and branches stay. Answer `y` only
 for changes you made yourself; to restore an item later, move it back from
 the quarantine folder. The first session in a project trusts the hooks that
 are already there.

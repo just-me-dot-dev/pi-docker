@@ -1,5 +1,5 @@
 #!/bin/sh
 
 # Stand-in for ssh, scp and sftp in the sandbox. It says why they do not work.
-echo "pi-docker: SSH is not available in this sandbox, by design. The container has no SSH keys, and its only way out is the HTTP proxy. Do not look for a workaround. Tell the user to run git fetch, pull and push on the host, or to use an HTTPS remote that is allowed with pi-docker --allow HOST." >&2
+echo "pi-docker: SSH is not available in this sandbox, by design. The container has no SSH keys, and its only way out is the HTTP proxy. Do not look for a workaround. Tell the user to run git fetch, pull and push on the host, or to use an HTTPS remote. Pushing over HTTPS works for the repositories in the user's forges file (~/.config/pi-docker/forges.toml); change an ssh remote with git remote set-url origin https://HOST/OWNER/REPO.git." >&2
 exit 255

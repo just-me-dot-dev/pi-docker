@@ -77,7 +77,7 @@ create_tinyproxy() {
 create_gate() {
 	# Create the level 2 or 3 proxy: mitmproxy with the pi-gate addon. Its CA
 	# is created for this session only and its key never leaves the proxy.
-	local args=() name auth image="$GATE_IMAGE" guard_dir="" memory=512m
+	local args=() name auth image="$GATE_IMAGE" guard_dir="" memory=512m forge_env=()
 	while IFS= read -r arg; do args+=("$arg"); done < <(proxy_base_args)
 	ensure_allow_file
 	mkdir -p "$RUN_DIR/ca" "$LOG_DIR"
@@ -102,6 +102,9 @@ create_gate() {
 	args+=(--mount "$(bind_mount "$STATE_STORE" /var/lib/pi-gate)")
 	args+=(--env PI_GATE_KNOWN=/var/lib/pi-gate/credentials.sha256)
 
+	# The forges file sits in the config folder, which is mounted read-only
+	forges_active && forge_env=(--env "PI_GATE_FORGES_FILE=/etc/pi-gate/allow/forges.toml")
+
 	# Variables passed with --env are your credentials too
 	for name in $PASSED_ENVS; do args+=(--env "$name"); done
 
@@ -116,6 +119,7 @@ create_gate() {
 		--env "PI_GATE_PROVIDERS=$PROVIDERS" \
 		--env "PI_GATE_ALLOW=$ALLOW" \
 		--env "PI_GATE_ALLOW_FILE_HINT=$ALLOW_FILE_SHORT" \
+		${forge_env[@]+"${forge_env[@]}"} \
 		--env "PI_GATE_DLP=$DLP" \
 		--env "PI_GATE_CREDENTIAL_ENVS=$PASSED_ENVS" \
 		--env "PI_GATE_LOG=/var/log/pi-gate/$LOG_FILE" \

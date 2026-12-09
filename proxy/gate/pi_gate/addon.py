@@ -15,6 +15,9 @@ from mitmproxy.proxy import server_hooks
 from pi_gate.checks.block import BLOCKED, block
 from pi_gate.checks.credentials import CredentialCheck
 from pi_gate.checks.destination import DestinationCheck
+from pi_gate.checks.forge import BLOCKED as FORGE_BLOCKED
+from pi_gate.checks.forge import OTHER as FORGE_OTHER
+from pi_gate.checks.forge import ForgeCheck
 from pi_gate.checks.injection import KIND, InjectionCheck
 from pi_gate.checks.masking import RequestMasker, summary
 from pi_gate.checks.web import ReadOnlyWeb
@@ -23,6 +26,7 @@ from pi_gate.detect.credentials import CredentialStore
 from pi_gate.detect.dlp import Finding, Masker
 from pi_gate.detect.guard import Guard
 from pi_gate.eventlog import EventLog
+from pi_gate.forges import Forges, load_forges
 from pi_gate.hosts import Hosts
 from pi_gate.known import read_known
 
@@ -60,7 +64,8 @@ class Gate:
 		# Save the configuration and set up the shared parts
 		self.config: Config = config
 		self.log: EventLog = EventLog(config.log_path)
-		self.hosts: Hosts = Hosts(config)
+		self.forges: Forges = load_forges(config.forges_file)
+		self.hosts: Hosts = Hosts(config, self.forges)
 		self.masker: Masker = Masker(config.categories)
 		self.credentials: CredentialStore
 		self.credentials, untrusted = own_credentials(config)
@@ -69,6 +74,7 @@ class Gate:
 		guard: Guard | None = None
 		if config.level >= 3 and config.guard_dir is not None:
 			guard = Guard(config.guard_dir)
+		self.forge: ForgeCheck = ForgeCheck(self.forges, self.log)
 		self.web: ReadOnlyWeb = ReadOnlyWeb(config, self.log)
 		self.pinning: CredentialCheck = CredentialCheck(
 			self.credentials, config.known_file, self.masker, self.web, self.log
@@ -86,7 +92,15 @@ class Gate:
 			credentials=len(self.credentials.own),
 			untrusted=untrusted,
 			guard="on" if guard else "off",
+			forges=" ".join(sorted(self.forges.hosts())),
 		)
+
+	def port_allowed(self, host: str, port: int) -> bool:
+		"""
+		This method tells whether a port may be reached: HTTP, HTTPS, or the
+		port a forge listens on.
+		"""
+		return port in ALLOWED_PORTS or self.forges.port_allowed(host, port)
 
 	def fail(self, flow: http.HTTPFlow, error: Exception) -> None:
 		"""
@@ -107,7 +121,7 @@ class Gate:
 		request, because only then the method is known.
 		"""
 		try:
-			if flow.request.port not in ALLOWED_PORTS:
+			if not self.port_allowed(flow.request.host, flow.request.port):
 				self.log.write(
 					"blocked",
 					host=flow.request.host,
@@ -135,7 +149,7 @@ class Gate:
 		# Check the port again, also for plain HTTP without a tunnel
 		request: http.Request = flow.request
 		host: str = request.host
-		if request.port not in ALLOWED_PORTS:
+		if not self.port_allowed(host, request.port):
 			self.log.write("blocked", host=host, reason="port")
 			block(flow, f"port {request.port} is not allowed")
 			return
@@ -170,12 +184,26 @@ class Gate:
 			if "cookie" in request.headers:
 				del request.headers["cookie"]
 
+		# Forge hosts take what the forges file allows; requests about other
+		# repositories are judged like any other host
+		if kind == "forge":
+			outcome: str = self.forge.check(flow)
+			if outcome == FORGE_BLOCKED:
+				return
+			if outcome == FORGE_OTHER:
+				kind = self.hosts.plain_kind(host)
+				flow.metadata[KIND] = kind
+
 		# Other web hosts are read-only
 		if kind == "web" and not self.web.allows(flow):
 			return
 
-		# Mask sensitive data in the URL, the headers and the body
-		findings: list[Finding] = self.masking.mask_request(request)
+		# Mask sensitive data in the URL, the headers and the body. A git
+		# pack is binary and left alone.
+		is_pack: bool = kind == "forge" and request.path.split("?", 1)[0].endswith(
+			("/git-receive-pack", "/git-upload-pack")
+		)
+		findings: list[Finding] = self.masking.mask_request(request, not is_pack)
 		self.log.write(
 			"masked" if findings else "allowed",
 			host=host,

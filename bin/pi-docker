@@ -41,6 +41,8 @@ REPO_DIR="$(find_repo)"
 . "$REPO_DIR/lib/state.sh"
 # shellcheck source=../lib/hosts.sh
 . "$REPO_DIR/lib/hosts.sh"
+# shellcheck source=../lib/forge.sh
+. "$REPO_DIR/lib/forge.sh"
 # shellcheck source=../lib/proxy.sh
 . "$REPO_DIR/lib/proxy.sh"
 # shellcheck source=../lib/report.sh

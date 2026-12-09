@@ -34,7 +34,9 @@ Wrapper options:
                      (paths that are always mounted go in
                      ~/.config/pi-docker/mounts.txt, "ro" or "rw" first)
   --env NAME         Pass the host variable NAME into the container (repeatable)
-  --unsafe-git       Do not mount .git/hooks and .git/config read-only
+  --strict-git       Mount .git/config read-only too, so git inside the
+                     container cannot write it (pull, push -u, remote add)
+  --unsafe-git       Do not protect .git/hooks and do not check .git
   --help             Show this help
 
 Environment:
@@ -71,6 +73,10 @@ Environment:
 The allow file, ~/.config/pi-docker/allow.txt, holds one host per line. At
 levels 2 and 3, changes apply to running sessions at once.
 
+The forges file, ~/.config/pi-docker/forges.toml (chmod 600), lists GitHub and
+Gitea repositories pi may push branches to and open issues and pull requests
+in, with git, gh and gt. The proxy adds the token; pi never sees it.
+
 Examples:
   pi-docker --build
   pi-docker --login -- auth login anthropic
@@ -86,6 +92,7 @@ parse_args() {
 	LOGIN=0
 	SHELL_MODE=0
 	UNSAFE_GIT=0
+	STRICT_GIT=0
 	EXTRA_ARGS=()
 	PASSED_ENVS=""
 	ALLOW_FLAGS=""
@@ -122,6 +129,7 @@ parse_args() {
 			shift
 			;;
 		--shell) SHELL_MODE=1 ;;
+		--strict-git) STRICT_GIT=1 ;;
 		--unsafe-git) UNSAFE_GIT=1 ;;
 		--mount-ro)
 			[ $# -ge 2 ] || die "--mount-ro needs a path"
