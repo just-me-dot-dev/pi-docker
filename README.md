@@ -200,6 +200,7 @@ The wrapper reads these environment variables:
 | `PI_DOCKER_LEVEL` | `2` | Network level, see [Network](#network). |
 | `PI_DOCKER_DLP` | `keys pii network` | What level 2 masks, see [Masking](#masking). |
 | `PI_DOCKER_LOG_DIR` | `~/.local/state/pi-docker/logs` | Decision logs of levels 2 and 3, one file per session. |
+| `PI_DOCKER_QUIET` | `0` | `1` hides the progress lines printed while pi starts. |
 | `PI_DOCKER_GUARD` | `1` | `0` turns pi-guard off and skips building its image. |
 | `PI_DOCKER_GUARD_THRESHOLD` | `0.92` | Score from which pi-guard flags a page. |
 | `PI_DOCKER_WEB_BUDGET` | `512k` | Bytes of URLs and headers a level 2 or 3 session may send to hosts that are not allowed. |

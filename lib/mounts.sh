@@ -7,6 +7,7 @@ refuse_rw_mount() {
 	# home folder or a folder above it, credentials, shell startup files,
 	# pi-docker's own files, and git metadata. $1 must be resolved.
 	local path="$1" clash
+	load_protected_paths
 	if holds_home "$path"; then
 		die "refusing a writable mount of $path: it holds your home folder"
 	fi
