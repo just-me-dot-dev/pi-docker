@@ -12,8 +12,9 @@ resolve_path() {
 
 	# Walk up to the deepest part that exists
 	while [ ! -e "$path" ] && [ ! -L "$path" ]; do
-		rest="/$(basename "$path")$rest"
-		path="$(dirname "$path")"
+		rest="/${path##*/}$rest"
+		path="${path%/*}"
+		[ -n "$path" ] || path=/
 	done
 
 	# Follow the symlink of the last part; a dangling target starts over
@@ -64,18 +65,31 @@ protected_paths() {
 	done || true
 }
 
+load_protected_paths() {
+	# Resolve the protected paths once per session into PROTECTED_REAL and
+	# the same list in lower case into PROTECTED_LOWER, because resolving
+	# them costs many processes. Call it outside a subshell, or the lists
+	# are lost again.
+	local entry
+	[ -z "${PROTECTED_REAL+x}" ] || return 0
+	PROTECTED_REAL=""
+	while IFS= read -r entry; do
+		PROTECTED_REAL+="$(resolve_path "$entry")"$'\n'
+	done < <(protected_paths)
+	PROTECTED_LOWER="$(lower "$PROTECTED_REAL")"$'\n'
+}
+
 protected_clash() {
 	# Print the protected path that the resolved path $1 is, lies in or holds,
 	# and fail when there is none. Case is ignored, as on macOS and Windows.
-	local path entry real
+	local path real lreal
 	path="$(lower "$1")"
-	while IFS= read -r entry; do
-		real="$(resolve_path "$entry")"
-		if within "$path" "$(lower "$real")" || within "$(lower "$real")" "$path"; then
+	while IFS= read -r real && IFS= read -r lreal <&3; do
+		if within "$path" "$lreal" || within "$lreal" "$path"; then
 			printf '%s' "$real"
 			return 0
 		fi
-	done < <(protected_paths)
+	done < <(printf '%s' "$PROTECTED_REAL") 3< <(printf '%s' "$PROTECTED_LOWER")
 	return 1
 }
 
@@ -87,6 +101,7 @@ holds_home() {
 check_workspace() {
 	# Refuse working directories that would expose too much or clash
 	local cwd="$1" clash
+	load_protected_paths
 	[ "$cwd" != "/" ] || die "refusing to mount /; cd into a project first"
 	if holds_home "$cwd"; then
 		die "refusing to mount your home directory or a folder above it; cd into a project first"

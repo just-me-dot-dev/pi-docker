@@ -19,9 +19,10 @@ ensure_egress_network() {
 }
 
 start_proxy() {
-	# Start the egress proxy of this session. pi gets an internal network
-	# without a route outside; the proxy is the only member that also sits in
-	# the egress network.
+	# Start the egress proxy of this session without waiting for it, so it
+	# boots while the wrapper does its other checks. pi gets an internal
+	# network without a route outside; the proxy is the only member that also
+	# sits in the egress network. Call wait_for_proxy before pi runs.
 	SESSION="$(random_id)"
 	SESSION_NET="pi-docker-$SESSION"
 	PROXY="pi-docker-proxy-$SESSION"
@@ -43,7 +44,6 @@ start_proxy() {
 	fi
 	"$ENGINE" network connect --alias "$PROXY_ALIAS" "$SESSION_NET" "$PROXY"
 	"$ENGINE" start "$PROXY" >/dev/null
-	[ "$LEVEL" -eq 1 ] || wait_for_ca
 }
 
 proxy_base_args() {
@@ -125,6 +125,13 @@ create_gate() {
 		--env "PI_GATE_GUARD_THRESHOLD=$GUARD_THRESHOLD" \
 		--env "PI_GATE_WEB_BUDGET=$WEB_BUDGET" \
 		"$image" >/dev/null
+}
+
+wait_for_proxy() {
+	# Wait until the proxy of the level is ready. The level 1 proxy needs no
+	# wait; the gate does, see wait_for_ca.
+	[ "$LEVEL" -ge 2 ] || return 0
+	wait_for_ca
 }
 
 wait_for_ca() {

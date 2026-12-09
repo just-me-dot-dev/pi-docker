@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.11.1
+
+- start faster: resolve the protected paths once per session and start the
+  proxy while the git review and the mounts run
+
 ## v0.11.0
 
 - breaking: remove the PowerShell wrapper `bin/pi-docker.ps1`; on Windows,

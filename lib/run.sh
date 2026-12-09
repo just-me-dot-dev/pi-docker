@@ -65,10 +65,10 @@ add_session_options() {
 }
 
 route_through_proxy() {
-	# Start the egress proxy of the level and send pi's traffic through it
+	# Wait for the egress proxy of the level and send pi's traffic through it
 	local arg
 	[ "$LEVEL" -ge 1 ] || return 0
-	start_proxy
+	wait_for_proxy
 	while IFS= read -r arg; do
 		EXTRA_ARGS+=("$arg")
 	done < <(proxy_env_args)
@@ -117,11 +117,15 @@ main() {
 	WORKDIR="$(container_path "$CWD")"
 	prepare_state_dir
 
-	# Protect the git metadata and check what changed in it and in pi's state
-	# folder since the last session
+	# Check what changed in pi's state folder since the last session. The gate
+	# reads the login at its start, so this comes before the proxy starts.
+	review_state start
+	[ "$LEVEL" -lt 1 ] || start_proxy
+
+	# Protect the git metadata and check what changed in it since the last
+	# session, while the proxy boots
 	protect_git
 	review_git start
-	review_state start
 
 	# Collect the run arguments; Git Bash would rewrite container paths into
 	# Windows paths
