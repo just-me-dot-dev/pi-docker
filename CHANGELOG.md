@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.12.0
+
+- print a progress line for each step until pi starts, with the seconds so
+  far; `PI_DOCKER_QUIET=1` turns it off, and it stays silent without a
+  terminal
+
 ## v0.11.1
 
 - start faster: resolve the protected paths once per session and start the

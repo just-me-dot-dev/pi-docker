@@ -105,27 +105,33 @@ run_agent() {
 main() {
 	# Run one pi-docker session from the command line $@
 	# Read and check the options
+	step "starting"
 	ENGINE="$(detect_engine)"
 	parse_args "$@"
 	check_options
 	choose_user
 	check_images
+	step "options and images checked"
 
 	# Check the working directory and prepare pi's state folder
 	CWD="$(pwd -P)"
 	check_workspace "$CWD"
 	WORKDIR="$(container_path "$CWD")"
 	prepare_state_dir
+	step "workspace checked"
 
 	# Check what changed in pi's state folder since the last session. The gate
 	# reads the login at its start, so this comes before the proxy starts.
 	review_state start
+	step "state review done"
 	[ "$LEVEL" -lt 1 ] || start_proxy
+	[ "$LEVEL" -lt 1 ] || step "proxy starting"
 
 	# Protect the git metadata and check what changed in it since the last
 	# session, while the proxy boots
 	protect_git
 	review_git start
+	step "git review done"
 
 	# Collect the run arguments; Git Bash would rewrite container paths into
 	# Windows paths
@@ -135,7 +141,10 @@ main() {
 	if is_windows_shell; then
 		export MSYS_NO_PATHCONV=1
 	fi
+	step "mounts and options collected"
 	route_through_proxy
+	[ "$LEVEL" -lt 1 ] || step "proxy ready"
+	step "launching pi"
 
 	# Run pi, then check what the session changed. A login run trusts the
 	# login it made.

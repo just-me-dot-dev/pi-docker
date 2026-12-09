@@ -43,3 +43,14 @@ list_group() {
 	done
 	[ "$found" -eq 1 ] || printf '  %s\n' "$(paint 1 2 "none")"
 }
+
+step() {
+	# Print one progress line: what is done and the seconds since the first
+	# line. Silent when PI_DOCKER_QUIET is 1 or stderr is not a terminal.
+	local now
+	[ "$QUIET" != 1 ] && [ -t 2 ] || return 0
+	now="$(clock)"
+	[ -n "${STEP_START:-}" ] || STEP_START="$now"
+	printf '%s %s %s\n' "$(paint 2 36 "->")" "$1" \
+		"$(paint 2 2 "($(elapsed "$STEP_START" "$now"))")" >&2
+}

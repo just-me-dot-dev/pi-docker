@@ -91,3 +91,14 @@ host_tz() {
 	case "$offset" in -*) sign="+" ;; *) sign="-" ;; esac
 	printf 'UTC%s%s:%s' "$sign" "${offset:1:2}" "${offset:3:2}"
 }
+
+clock() {
+	# Print the time in seconds with decimals, or nothing without perl
+	perl -MTime::HiRes=time -e 'printf "%.2f", time' 2>/dev/null || true
+}
+
+elapsed() {
+	# Print the seconds between the clock readings $1 and $2, or nothing
+	[ -n "$1" ] && [ -n "$2" ] || return 0
+	awk -v a="$1" -v b="$2" 'BEGIN { printf "%.2fs", b - a }'
+}
