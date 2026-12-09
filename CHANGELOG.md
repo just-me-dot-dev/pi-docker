@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.10.13
+
+- split the wrapper into modules in `lib/`, one concern each; `bin/pi-docker`
+  only loads them and calls `main`
+- split the gate into hooks (`addon.py`), checks on a flow (`checks/`) and
+  detection without mitmproxy (`detect/`), and the state review into a
+  package (`state/`); behaviour is unchanged
+- add `docs/architecture.md` and `AGENTS.md`
+
 ## v0.10.12
 
 - `ssh`, `scp` and `sftp` in the image are a stub that explains that SSH is

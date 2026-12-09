@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from pi_gate.dlp import CATEGORIES
+from pi_gate.detect.dlp import CATEGORIES
 
 
 @dataclass(frozen=True)
@@ -92,14 +92,14 @@ class Config:
 		file: Path = Path(
 			env.get("PI_GATE_PROVIDERS_FILE", "/etc/pi-gate/providers.txt")
 		)
-		known: dict[str, Provider] = parse_providers(file.read_text())
+		providers: dict[str, Provider] = parse_providers(file.read_text())
 		api: set[str] = set()
 		auth: set[str] = set()
 		for name in env.get("PI_GATE_PROVIDERS", "anthropic").split():
-			if name not in known:
+			if name not in providers:
 				raise ValueError(f"unknown provider: {name}")
-			api |= set(known[name].hosts)
-			auth |= set(known[name].auth_hosts)
+			api |= set(providers[name].hosts)
+			auth |= set(providers[name].auth_hosts)
 
 		# Read the remaining settings
 		categories: tuple[str, ...] = tuple(

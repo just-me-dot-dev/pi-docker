@@ -17,7 +17,7 @@ jobs:
           persist-credentials: false
 
       - name: shellcheck
-        run: shellcheck bin/pi-docker tests/smoke.sh
+        run: shellcheck --external-sources --check-sourced bin/pi-docker tests/smoke.sh
 
       - name: hadolint
         uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0

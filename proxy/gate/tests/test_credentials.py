@@ -9,7 +9,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from pi_gate.credentials import CredentialStore, collect_strings, extract
+from pi_gate.detect.credentials import CredentialStore, collect_strings, extract
 
 OWN: str = "sk-ant-oat01-" + "own" * 10
 REFRESH: str = "sk-ant-ort01-" + "ref" * 10
