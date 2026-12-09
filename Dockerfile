@@ -51,6 +51,13 @@ RUN git config --system safe.directory '*' \
 	&& git config --system user.name "pi-docker" \
 	&& git config --system user.email "pi-docker@localhost"
 
+# SSH does not work in the sandbox: there are no keys, and the only way out is
+# an HTTP proxy. Say so, so the agent does not hunt for workarounds. Git finds
+# this stub as its ssh command.
+COPY --chmod=0755 image/ssh-stub /usr/local/bin/ssh
+RUN ln -s ssh /usr/local/bin/scp \
+	&& ln -s ssh /usr/local/bin/sftp
+
 # Remove setuid and setgid bits, so nothing can gain privileges
 RUN find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 

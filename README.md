@@ -292,6 +292,15 @@ Without them, `npm install`, `pip install`, web fetches and pi package updates
 fail inside the container. That is the point: nothing leaves unless you allow
 it.
 
+### Git over SSH
+
+SSH does not work in the container, at any level above 0: there are no SSH
+keys inside, and the only way out is the HTTP proxy, which refuses other
+ports and raw TCP. `ssh`, `scp` and `sftp` are a stub that says so, so pi
+does not look for workarounds. pi commits and branches inside the container;
+run `git fetch`, `git pull` and `git push` on the host. For a remote inside
+the container, use an HTTPS remote and `--allow` its host.
+
 ### Why level 1 is not enough
 
 An allowed host is still a way out. A prompt injection can tell pi to upload
