@@ -76,6 +76,7 @@ class Config:
 	log_path: Path | None
 	allow_file: Path
 	allow_file_hint: str
+	forges_file: Path | None
 	trust_hosts: frozenset[str]
 	max_url: int
 	max_headers: int
@@ -124,6 +125,9 @@ class Config:
 				env.get("PI_GATE_ALLOW_FILE", "/etc/pi-gate/allow/allow.txt")
 			),
 			allow_file_hint=env.get("PI_GATE_ALLOW_FILE_HINT", ""),
+			forges_file=Path(env["PI_GATE_FORGES_FILE"])
+			if env.get("PI_GATE_FORGES_FILE")
+			else None,
 			trust_hosts=frozenset(
 				h.lower() for h in env.get("PI_GATE_TRUST", "").split()
 			),

@@ -93,5 +93,6 @@ list_hosts() {
 	printf '\n'
 	for host in $ALLOW; do printf '%s\n' "$host"; done |
 		list_group "this session" "(--allow, PI_DOCKER_ALLOW)" 33
+	list_forges
 	printf '\n%s\n' "$(paint 1 2 "Everything else can only be read.")"
 }

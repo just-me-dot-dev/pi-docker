@@ -71,6 +71,9 @@ pi-docker            # exactly like pi, but contained
   e-mail addresses, phone numbers and IP addresses before they leave.
 - **Prompt injection scanner (opt-in).** At level 3, a local classifier
   (pi-guard) reads every page before pi does.
+- **Push without handing out a token.** `git`, `gh` and `gt` work for the
+  repositories you list; the proxy adds the token, and the agent only sees a
+  placeholder.
 - **Git protection.** `.git/hooks` and `.git/config` are read-only and `.git`
   cannot be swapped out. When a session starts and ends, pi-docker checks
   the git metadata of the project for anything that would make git on your
@@ -207,7 +210,7 @@ The wrapper reads these environment variables:
 | `PI_DOCKER_WEB_BUDGET` | `512k` | Bytes of URLs and headers a level 2 or 3 session may send to hosts that are not allowed. |
 | `PI_DOCKER_PROVIDERS` | `anthropic` | Model providers to allow, separated by spaces. Names from [`proxy/providers.txt`](proxy/providers.txt). |
 | `PI_DOCKER_ALLOW` | none | Hosts pi may send data to, separated by spaces. |
-| `PI_DOCKER_CONFIG_DIR` | `~/.config/pi-docker` | Folder of the allow file, `allow.txt`. |
+| `PI_DOCKER_CONFIG_DIR` | `~/.config/pi-docker` | Folder of the allow file, `allow.txt`, and the forges file, `forges.toml`. |
 | `PI_DOCKER_TRUST` | none | Hosts pi-guard skips at level 3, separated by spaces. |
 | `PI_DOCKER_HOME` | `~/.pi-docker` | Host directory mounted as `~/.pi` in the container. |
 | `PI_DOCKER_ENGINE` | auto | `docker` or `podman`. Docker is preferred when both exist. |
@@ -275,8 +278,48 @@ SSH does not work in the container, at any level above 0: there are no SSH
 keys inside, and the only way out is the HTTP proxy, which refuses other
 ports and raw TCP. `ssh`, `scp` and `sftp` are a stub that says so, so pi
 does not look for workarounds. pi commits and branches inside the container;
-run `git fetch`, `git pull` and `git push` on the host. For a remote inside
-the container, use an HTTPS remote and `--allow` its host.
+to push from it, use an HTTPS remote and the forges file below, or run
+`git push` on the host.
+
+### Pushing and forge CLIs (GitHub, Gitea)
+
+At levels 2 and 3, pi can push branches and work with issues and pull
+requests, with `git`, `gh` (GitHub) and `gt` (Gitea). The token stays on your
+host: the container gets a placeholder, and the proxy adds the real token to
+requests for the repositories you list. Put them in
+`~/.config/pi-docker/forges.toml`, readable by you only (`chmod 600`):
+
+```toml
+[[forge]]
+flavor = "gitea"             # "gitea" or "github"
+host = "code.home"           # github: always "github.com"
+token = "..."                # a token for a bot user, scoped to these repos
+repos = ["jay/pi-docker"]    # OWNER/NAME, or "jay/*" for all repos of an owner
+# protected = ["main", "master"]   # branches pi may not push to (default)
+# allow_http = true          # only for a Gitea without HTTPS on your network
+# allow_merge = true         # pi may also merge pull requests (default: no)
+# allow_delete = true        # pi may also delete branches that are not protected
+# port = 3000                # if the forge is not on 80 (http) or 443 (https)
+```
+
+pi may then, for those repositories only:
+
+- clone, fetch and pull, and push **branches** (no tags, not to `protected`
+  branches, deleting only with `allow_delete = true`);
+- read the repository through the API, and create and edit issues, pull
+  requests and comments with `gh` and `gt`.
+
+pi may not merge (unless `allow_merge = true`), delete branches (unless
+`allow_delete = true`), approve, delete repositories or tags, change
+settings, hooks, keys or secrets,
+or read secrets. Requests for other repositories on the same host carry no
+token and follow the read-only rules of the web. Use a token with the least
+scope the work needs, and branch protection on the forge: the proxy cannot
+see a force push. The [threat model](docs/threat-model.md) lists what is and
+is not covered. `pi-docker --list` shows the forges of a session.
+
+Remotes must be HTTPS. `.git/config` is read-only in the container, so
+change an ssh remote on the host (`git remote set-url origin https://...`).
 
 ### Why level 1 is not enough
 

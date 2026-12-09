@@ -47,6 +47,7 @@ They are plain bash 3.2 and share globals; `lib/settings.sh` sets them all.
 | `git.sh` | Mounts `.git` safely and reviews it before and after a session |
 | `state.sh` | Prepares `~/.pi-docker` and reviews it before and after a session |
 | `hosts.sh` | Provider hosts, the allow file, `--allow`, `--save`, `--list` |
+| `forge.sh` | Checks the forges file and gives the agent's tools their placeholders |
 | `proxy.sh` | Session network, egress proxy and the proxy settings for pi |
 | `report.sh` | What the gate's log says after a session (unused hosts, pi-guard) |
 | `images.sh` | `--build` and the check that the images exist |
@@ -81,7 +82,9 @@ never import higher ones.
 | Detection | `detect/` | Pure logic without mitmproxy: what counts as a secret, a credential, a public address, readable text, an injection. |
 
 Shared by all of them: `config.py` (settings from `PI_GATE_*`), `hosts.py`
-(host kinds and the allow file in `allowlist.py`), `eventlog.py` (the decision
+(host kinds and the allow file in `allowlist.py`), `forges.py` (the forges
+file; `forge_cli.py` is what the wrapper runs on it), `detect/forge_rules.py`
+(which git, API and push requests are fine), `eventlog.py` (the decision
 log), `known.py` (hashes of the credentials you accepted).
 
 | Check | Applies to | Rule |
@@ -89,11 +92,13 @@ log), `known.py` (hashes of the credentials you accepted).
 | `checks/credentials.py` | provider (`api`) and login (`auth`) hosts | only your own credentials; login hosts only refreshes of your token; new tokens are learned from those refreshes |
 | `checks/web.py` | web hosts | read only: GET and HEAD, short URLs, small headers, a byte budget per session |
 | `checks/destination.py` | web hosts | public addresses only, connect to the checked address |
+| `checks/forge.py` | forge hosts (`forges.toml`) | fetch and push of listed repositories, issues and pull requests; the token is added here, never in the agent |
 | `checks/masking.py` | every request that passed | secrets and personal data become placeholders |
 | `checks/injection.py` | web responses, level 3 | pi-guard reads them first; flagged pages are blocked, long ones cut |
 
 A request walks through `Gate.check_request`: port, Host header, decodable
-body, then the check of its host kind, then masking. A response walks through
+body, then the check of its host kind, then masking. A forge request that is
+not about a listed repository is judged like any web request. A response walks through
 `Gate.response`: token learning, then pi-guard.
 
 `state/` is the state review the wrapper runs: `agent.py` reads what the

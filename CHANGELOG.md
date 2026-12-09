@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.15.0
+
+- add forges: `~/.config/pi-docker/forges.toml` lists GitHub and Gitea
+  repositories pi may use at levels 2 and 3. The gate adds the token to
+  requests for them, so `git`, `gh` and `gt` work and the agent only has a
+  placeholder; the token never enters the container
+- allowed for a listed repository: fetch, push of branches (no deletes, tags
+  or protected branches), reading through the API, and issues, pull requests
+  and comments; merging, approving, settings, hooks, keys and secrets are
+  refused. Other repositories on the host stay read-only without a token
+- install `gh` and `gt` in the image, pinned and checked by SHA-256
+- level 3: pi-guard also reads issues and pull requests from a forge
+- `--list` shows the forges
+- `allow_merge = true` lets pi merge pull requests of that forge (default
+  off); everything else stays refused
+- `allow_delete = true` lets pi delete branches that are not protected, by
+  push or through the API (default off); tags, repositories and protected
+  branches stay refused
+- `port` lets a forge listen on another port, such as Gitea on 3000; the gate
+  opens that port for that host only
+- `repos` also takes `OWNER/*` for every repository of one owner
+
 ## v0.14.2
 
 - fix the hadolint warning SC2174 that failed the lint job: create the

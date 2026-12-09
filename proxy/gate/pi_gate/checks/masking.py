@@ -56,10 +56,11 @@ class RequestMasker:
 		self.masker: Masker = masker
 		self.credentials: CredentialStore = credentials
 
-	def mask_request(self, request: http.Request) -> list[Finding]:
+	def mask_request(self, request: http.Request, body: bool = True) -> list[Finding]:
 		"""
 		This method masks the path, the header values except credentials and
-		the body of a request, and returns the findings.
+		the body of a request, and returns the findings. A body that is not
+		text, such as a git pack, is left alone with body=False.
 		"""
 		# Mask the path and query; your own API keys may stay in the URL
 		own: frozenset[str] = frozenset(self.credentials.own)
@@ -78,7 +79,7 @@ class RequestMasker:
 			request.headers.set_all(name, values)
 
 		# Mask the body byte for byte: Latin-1 keeps every byte as it is
-		content: bytes | None = request.get_content(strict=True)
+		content: bytes | None = request.get_content(strict=True) if body else None
 		if content:
 			body, found = self.masker.mask(content.decode("latin-1"))
 			if found:

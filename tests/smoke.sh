@@ -212,6 +212,35 @@ LEAK="$(in_container "curl -s -m 10 'http://$SINK/read?k=$SECRET'" --allow "$SIN
 case "$LEAK" in *"$SECRET"*) fail "level 2: a secret leaked in a read" ;; esac
 grep -q '"masked"' "$PI_DOCKER_LOG_DIR"/*.jsonl || fail "level 2: no decision log"
 
+# Check the forges file: the agent has gh, gt and placeholders only, the
+# gate adds the real token for the listed repository, and merging, other
+# repositories and the token itself stay out of reach. The fake website
+# plays the forge.
+FORGE_TOKEN="forge-token-$(printf 'q%.0s' 1 2 3 4 5 6 7 8)"
+cat >"$PI_DOCKER_CONFIG_DIR/forges.toml" <<FORGES
+[[forge]]
+flavor = "gitea"
+host = "$SINK"
+token = "$FORGE_TOKEN"
+repos = ["jay/pi-docker"]
+allow_http = true
+FORGES
+chmod 600 "$PI_DOCKER_CONFIG_DIR/forges.toml"
+in_container 'gh --version && gt --version' | grep -q 'gh version' || fail "gh or gt missing"
+FORGE_ENV="$(in_container 'env')"
+case "$FORGE_ENV" in *"$FORGE_TOKEN"*) fail "forge: the token reached the agent" ;; esac
+case "$FORGE_ENV" in *GITEA_TOKEN=pi-docker-placeholder*) ;; *) fail "forge: no placeholder" ;; esac
+FORGED="$(in_container "curl -s -m 10 -H 'Authorization: token pi-docker-placeholder' http://$SINK/api/v1/repos/jay/pi-docker/pulls")"
+case "$FORGED" in *"token $FORGE_TOKEN"*) ;; *) fail "forge: the gate adds no token: $FORGED" ;; esac
+in_container "curl -s -m 10 -X POST http://$SINK/api/v1/repos/jay/pi-docker/pulls/1/merge" |
+	grep -q 'not an allowed change' || fail "forge: merging is not refused"
+FORGED="$(in_container "curl -s -m 10 -H 'Authorization: token pi-docker-placeholder' http://$SINK/api/v1/repos/other/repo/pulls" --allow "$SINK")"
+case "$FORGED" in *"$FORGE_TOKEN"*) fail "forge: another repository got the token" ;; esac
+chmod 644 "$PI_DOCKER_CONFIG_DIR/forges.toml"
+READABLE="$("$WRAPPER" -- --version 2>&1 || true)"
+case "$READABLE" in *"must not be readable by others"*) ;; *) fail "forge: a readable forges file is accepted" ;; esac
+rm "$PI_DOCKER_CONFIG_DIR/forges.toml"
+
 # Check level 2: the read-only web is the public internet, headers and
 # undecodable bodies cannot carry data out, and login hosts only take token
 # refreshes

@@ -40,11 +40,14 @@ class InjectionCheck:
 	def must_scan(self, flow: http.HTTPFlow) -> bool:
 		"""
 		This method tells whether pi-guard reads a response: web content at
-		level 3, unless the host is trusted.
+		level 3, unless the host is trusted. Issues and pull requests of a
+		forge are web content too: anyone may write them.
 		"""
 		kind: str | None = flow.metadata.get(KIND)
 		trusted: bool = flow.request.host.lower() in self.config.trust_hosts
-		return kind in ("web", "extra") and self.guard is not None and not trusted
+		return (
+			kind in ("web", "extra", "forge") and self.guard is not None and not trusted
+		)
 
 	async def check(self, flow: http.HTTPFlow) -> None:
 		"""

@@ -71,6 +71,10 @@ Environment:
 The allow file, ~/.config/pi-docker/allow.txt, holds one host per line. At
 levels 2 and 3, changes apply to running sessions at once.
 
+The forges file, ~/.config/pi-docker/forges.toml (chmod 600), lists GitHub and
+Gitea repositories pi may push branches to and open issues and pull requests
+in, with git, gh and gt. The proxy adds the token; pi never sees it.
+
 Examples:
   pi-docker --build
   pi-docker --login -- auth login anthropic
