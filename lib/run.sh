@@ -138,6 +138,7 @@ main() {
 	# Windows paths
 	pass_git_identity
 	add_session_options
+	add_update_notice
 	add_config_mounts
 	if is_windows_shell; then
 		export MSYS_NO_PATHCONV=1
@@ -146,7 +147,6 @@ main() {
 	route_through_proxy
 	[ "$LEVEL" -lt 1 ] || step "proxy ready"
 	step "launching pi"
-	notify_update
 
 	# Run pi, then check what the session changed. A login run trusts the
 	# login it made.

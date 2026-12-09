@@ -58,6 +58,11 @@ COPY --chmod=0755 image/ssh-stub /usr/local/bin/ssh
 RUN ln -s ssh /usr/local/bin/scp \
 	&& ln -s ssh /usr/local/bin/sftp
 
+# The extension that shows the update notice inside pi. Root-owned, so the
+# agent cannot change it, and loaded by the wrapper with --extension.
+RUN mkdir -p -m 0755 /usr/local/lib/pi-docker
+COPY --chmod=0644 image/update-notice.ts /usr/local/lib/pi-docker/update-notice.ts
+
 # Remove setuid and setgid bits, so nothing can gain privileges
 RUN find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.14.0
+
+- show the new-release notice inside pi, as a warning at the start and a
+  footer line, through a small root-owned extension in the image; the
+  wrapper still repeats it in the terminal after the session
+
 ## v0.13.0
 
 - add `pi-docker --update`: set pi to the newest release, lock it and

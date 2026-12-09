@@ -47,18 +47,40 @@ refresh_latest_cache() {
 	) >/dev/null 2>&1 &
 }
 
-notify_update() {
-	# Say on stderr when the cached latest release is newer than the image.
-	# Only on a terminal, so scripts and pipes stay clean.
+update_notice() {
+	# Print the one-line notice when the cached latest release is newer than
+	# the image, and nothing otherwise
 	local cache="$STATE_ROOT/latest-pi-version" latest pinned
-	[ "${PI_DOCKER_UPDATE_CHECK:-1}" = 1 ] && [ -t 2 ] && [ -f "$cache" ] || return 0
+	[ "${PI_DOCKER_UPDATE_CHECK:-1}" = 1 ] && [ -f "$cache" ] || return 0
 	latest="$(head -n 1 "$cache")"
 	pinned="$(pinned_version)"
 	[ -n "$latest" ] && [ -n "$pinned" ] || return 0
 	version_is_newer "$latest" "$pinned" || return 0
-	printf '%s pi %s is available, the image has %s. Update with: %s\n' \
-		"$(paint 2 33 "pi-docker:")" "$latest" "$pinned" \
-		"$(paint 2 1 "pi-docker --update")" >&2
+	printf 'pi %s is available, the image has %s. Update with: pi-docker --update\n' \
+		"$latest" "$pinned"
+}
+
+notify_update() {
+	# Repeat the notice on stderr after the session, where the terminal keeps
+	# it. Only on a terminal, so scripts and pipes stay clean.
+	local notice
+	[ -t 2 ] || return 0
+	notice="$(update_notice)"
+	[ -z "$notice" ] || printf '%s %s\n' "$(paint 2 33 "pi-docker:")" "$notice" >&2
+}
+
+add_update_notice() {
+	# Show the notice inside pi: hand it to the image's notice extension. Skipped
+	# for the shell, and for pi subcommands, which do not take extensions.
+	local notice
+	[ "$SHELL_MODE" -eq 0 ] || return 0
+	case "${PI_ARGS[0]:-}" in
+	auth | install | remove | update | list | mcp) return 0 ;;
+	esac
+	notice="$(update_notice)"
+	[ -n "$notice" ] || return 0
+	EXTRA_ARGS+=(--env "PI_DOCKER_NOTICE=$notice")
+	PI_ARGS=(--extension "$NOTICE_EXTENSION" ${PI_ARGS[@]+"${PI_ARGS[@]}"})
 }
 
 lock_packages() {
