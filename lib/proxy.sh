@@ -36,7 +36,7 @@ start_proxy() {
 	# session network
 	ensure_egress_network
 	"$ENGINE" network create --internal --label "pi-docker.session=$SESSION" \
-		"$SESSION_NET" >/dev/null
+		--label "pi-docker.home=$STATE_DIR" "$SESSION_NET" >/dev/null
 	if [ "$LEVEL" -eq 1 ]; then
 		create_tinyproxy
 	else
@@ -49,7 +49,7 @@ start_proxy() {
 proxy_base_args() {
 	# Print the hardening arguments every proxy container gets, one per line
 	printf '%s\n' --name "$PROXY" --label "pi-docker.session=$SESSION" \
-		--network "$EGRESS_NET" --cap-drop ALL --security-opt no-new-privileges \
+		--label "pi-docker.home=$STATE_DIR" --network "$EGRESS_NET" --cap-drop ALL --security-opt no-new-privileges \
 		--read-only --pids-limit 128
 }
 
