@@ -16,9 +16,20 @@ from dataclasses import dataclass
 PLACEHOLDER_PREFIX: str = "MASKED-"
 
 # A match must not continue a longer token, such as base64 data of an image.
-# JSON escapes (\n, \r, \t) right before a match still count as a boundary.
-_START: str = r"(?:(?<=\\[nrt])|(?<![A-Za-z0-9+/_\-]))"
+# JSON escapes (\n, \r, \t) right before a match still count as a boundary,
+# and a match never starts on the letter of an escape (the t of \t, the u of
+# \u00e9): cutting that letter out would leave an invalid JSON escape behind.
+_ESCAPE_END: str = r"(?<=\\[nrt])"
+_NOT_ESCAPE_LETTER: str = r"(?<!(?<!\\)\\)"
+_START: str = rf"(?:{_ESCAPE_END}|(?<![A-Za-z0-9+/_\-]){_NOT_ESCAPE_LETTER})"
 _END: str = r"(?![A-Za-z0-9+/_\-])"
+
+# An scp-style git or ssh target (git@host:org/repo) or an ssh:// URL names a
+# server, not a person, and the agent needs it to run git and ssh.
+_SERVER_TARGET: str = (
+	r"(?<!ssh://)"
+	r"(?![\w.%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*:[\w.~\-]+/)"
+)
 
 
 def _luhn(digits: str) -> bool:
@@ -145,7 +156,10 @@ RULES: tuple[Rule, ...] = (
 	_rule("iban", "pii", r"[A-Z]{2}\d{2}(?: ?[A-Z0-9]){11,30}", valid_iban),
 	_rule("card", "pii", r"\d(?:[ \-]?\d){12,18}", valid_card),
 	_rule(
-		"email", "pii", r"[\w.%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}"
+		"email",
+		"pii",
+		_SERVER_TARGET
+		+ r"[\w.%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}",
 	),
 	_rule(
 		"phone", "pii", r"\+\d{1,3}(?:[ \-]?\(?\d{1,4}\)?){2,5}(?!\.\d)", valid_phone
@@ -153,7 +167,9 @@ RULES: tuple[Rule, ...] = (
 	Rule(
 		"ipv4",
 		"network",
-		re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w]|\.\d)"),
+		re.compile(
+			rf"(?:{_ESCAPE_END}|(?<![\w.]))(?:\d{{1,3}}\.){{3}}\d{{1,3}}(?![\w]|\.\d)"
+		),
 		valid_ipv4,
 	),
 )

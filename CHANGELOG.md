@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.10.11
+
+- fix: masking no longer cuts the letter of a JSON escape; an email after a
+  tab, newline or carriage return (`git remote -v`, `git log`) turned `\t`
+  into `\MASKED-...`, the provider rejected the body with 400 "invalid
+  escape", and the session could not continue
+- fix: block a request when masking would turn a valid JSON body into an
+  invalid one, instead of sending it
+- fix: IPv4 addresses right after `\n`, `\r` or `\t` are masked again
+- keep scp-style git and ssh targets (`git@host:org/repo`, `ssh://git@host/`)
+  readable; they name a server, and masking them broke git and ssh commands
+
 ## v0.10.10
 
 - security: refuse `~/.agents` and every file or folder that `~/.pi` and

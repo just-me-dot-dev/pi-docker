@@ -164,3 +164,72 @@ def test_checksums() -> None:
 	assert not valid_iban("GB82 WEST 1234 5698 7654 33")
 	assert valid_card("5555555555554444")
 	assert not valid_card("5555555555554445")
+
+
+@pytest.mark.parametrize("kind", ["email", "ipv4", "card", "phone"])
+@pytest.mark.parametrize("escape", ["\n", "\t", "\r"])
+def test_json_stays_valid_after_an_escape(kind: str, escape: str) -> None:
+	"""
+	A value right after a JSON escape is masked without cutting the escape,
+	so the body stays valid JSON.
+	"""
+	secret: str = SECRETS[kind]
+	body: str = json.dumps({"content": f"first{escape}{secret} end"})
+	masked, kinds = mask(body)
+	assert kinds == [kind]
+	assert secret not in json.loads(masked)["content"]
+
+
+def test_json_stays_valid_after_a_unicode_escape() -> None:
+	"""
+	An email that follows a non-ASCII letter is masked without cutting the
+	\\u escape in front of it.
+	"""
+	body: str = json.dumps({"content": "Ren\u00e9mile@example.com"})
+	masked, _ = mask(body)
+	json.loads(masked)
+
+
+def test_literal_backslash_does_not_hide_a_key() -> None:
+	"""
+	A key after a literal backslash, as in a Windows path, is still masked.
+	"""
+	secret: str = SECRETS["openai-key"]
+	body: str = json.dumps({"content": f"C:\\keys\\{secret}"})
+	masked, kinds = mask(body)
+	assert kinds == ["openai-key"]
+	assert secret not in json.loads(masked)["content"]
+
+
+@pytest.mark.parametrize(
+	"target",
+	[
+		"git@code.home:nnxms/just-me.dev.git",
+		"git@github.com:org/repo.git",
+		"ssh://git@code.home/nnxms/repo.git",
+		"deploy@host.example.org:srv/app",
+	],
+)
+def test_git_and_ssh_targets_are_kept(target: str) -> None:
+	"""
+	Server targets are not personal data and stay readable for the agent.
+	"""
+	body: str = json.dumps({"content": f"origin\t{target} (fetch)"})
+	masked, kinds = mask(body)
+	assert kinds == []
+	assert json.loads(masked)["content"].endswith(f"{target} (fetch)")
+
+
+@pytest.mark.parametrize(
+	"text",
+	[
+		"jane.doe@example.com: hello",
+		"jane.doe@example.com:8080",
+		"mail jane.doe@example.com now",
+	],
+)
+def test_real_emails_next_to_a_colon_are_masked(text: str) -> None:
+	"""
+	An address followed by a colon without a path is still an email.
+	"""
+	assert mask(text)[1] == ["email"]
