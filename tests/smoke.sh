@@ -15,10 +15,6 @@ export XDG_STATE_HOME="$WORK/xdg"
 export PI_DOCKER_CONFIG_DIR="$WORK/config"
 trap 'docker rm -f "$SINK" >/dev/null 2>&1; rm -rf "$WORK"' EXIT
 
-# Sessions that already run on this machine are not the test's
-PROXIES_BEFORE="$(docker ps -aq --filter label=pi-docker.session | sort)"
-NETWORKS_BEFORE="$(docker network ls -q --filter label=pi-docker.session | sort)"
-
 fail() {
 	# Print a failure and exit
 	printf 'FAIL: %s\n' "$*" >&2
@@ -249,10 +245,12 @@ in_container "curl -s -m 60 http://$SINK/attack" --level 3 --allow "$SINK" --tru
 in_container "$(http_code https://example.com)" --open-network | grep -qx 200 ||
 	fail "level 0: network not open"
 
-# Check that every session cleaned up its proxy and network
-[ "$(docker ps -aq --filter label=pi-docker.session | sort)" = "$PROXIES_BEFORE" ] ||
+# Check that every session of the test cleaned up its proxy and network.
+# Sessions of other state folders, such as one you started meanwhile, are
+# not the test's.
+[ -z "$(docker ps -aq --filter "label=pi-docker.home=$PI_DOCKER_HOME")" ] ||
 	fail "proxy left behind"
-[ "$(docker network ls -q --filter label=pi-docker.session | sort)" = "$NETWORKS_BEFORE" ] ||
+[ -z "$(docker network ls -q --filter "label=pi-docker.home=$PI_DOCKER_HOME")" ] ||
 	fail "session network left behind"
 
 echo "smoke test passed"

@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.14.1
+
+- the smoke test no longer fails when you start a session while it runs:
+  proxies and networks carry a `pi-docker.home` label, and the test checks
+  only its own state folder
+
 ## v0.14.0
 
 - show the new-release notice inside pi, as a warning at the start and a
