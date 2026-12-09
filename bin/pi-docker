@@ -47,6 +47,8 @@ REPO_DIR="$(find_repo)"
 . "$REPO_DIR/lib/report.sh"
 # shellcheck source=../lib/images.sh
 . "$REPO_DIR/lib/images.sh"
+# shellcheck source=../lib/update.sh
+. "$REPO_DIR/lib/update.sh"
 # shellcheck source=../lib/cli.sh
 . "$REPO_DIR/lib/cli.sh"
 # shellcheck source=../lib/run.sh
