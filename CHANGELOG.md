@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.10.12
+
+- `ssh`, `scp` and `sftp` in the image are a stub that explains that SSH is
+  not available in the sandbox and what to do instead; before, git failed
+  with "cannot run ssh: No such file or directory", which looked like a bug
+
 ## v0.10.11
 
 - fix: masking no longer cuts the letter of a JSON escape; an email after a

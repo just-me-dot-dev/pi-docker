@@ -65,6 +65,12 @@ mv .git/hooks .git/hooks.real && ln -s "$WORK" .git/hooks
 in_container 'true' | grep -q 'is a symlink' || fail "symlinked .git/hooks mounted"
 rm .git/hooks && mv .git/hooks.real .git/hooks
 
+# Check that SSH says why it does not work, for ssh itself and for git
+in_container 'ssh git@code.home' | grep -q 'not available in this sandbox' ||
+	fail "ssh stub missing"
+in_container 'git ls-remote git@code.home:org/repo.git' |
+	grep -q 'not available in this sandbox' || fail "git over ssh gives no reason"
+
 # Check the privacy defaults
 # shellcheck disable=SC2016 # Expands in the container
 in_container 'echo "$PI_TELEMETRY"' | grep -qx '0' || fail "telemetry not disabled"
