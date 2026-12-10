@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.18.0
+
+- a newer pi now stops the start and asks: update now or launch with the
+  current version. The answer "launch" is remembered for that release. The
+  check is no longer a background job, so a new release shows at the first
+  start of the day. The notice extension inside pi is removed
+
 ## v0.17.0
 
 - `--mount-rw-unsafe PATH` and `rw!` in `mounts.txt` mount a path writable

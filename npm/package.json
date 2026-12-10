@@ -3,6 +3,6 @@
   "private": true,
   "description": "The pi release pi-docker installs, with its dependency tree locked in package-lock.json.",
   "dependencies": {
-    "@earendil-works/pi-coding-agent": "1.8.0"
+    "@earendil-works/pi-coding-agent": "1.9.0"
   }
 }

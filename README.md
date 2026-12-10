@@ -593,19 +593,20 @@ depends on are locked with their hashes in
 [`npm/package-lock.json`](npm/package-lock.json); the build installs exactly
 that tree and runs no install scripts.
 
-When a newer pi exists, `pi-docker` tells you inside pi: a warning at the
-top of the session and a footer line, `update available: pi-docker --update`.
-It repeats the notice in the terminal after you leave pi.
+When a newer pi exists, `pi-docker` stops at the start and asks. Choose
+`u` to update now (the same as `--update`, then pi starts with the new
+release) or `l` to launch with the current one. A launch is remembered for
+that release, so you are asked once per release. Without a terminal it does
+not ask.
 
 ```text
-Warning: pi 1.9.0 is available, the image has 1.8.0. Update with: pi-docker --update
+pi-docker: pi 1.9.0 is available, the image has 1.8.0.
+  [u] update now   [l] launch with the current version:
 ```
 
-The host asks the npm registry once a day, in the background, so starting pi
-never waits. The request carries nothing about you or your pi. A small
-extension in the image, `image/update-notice.ts`, only shows the text the
-wrapper hands over; it makes no request. pi's own check at `pi.dev` stays off.
-Turn the notice off with `PI_DOCKER_UPDATE_CHECK=0`.
+The host asks the npm registry at most once a day. The request carries
+nothing about you or your pi; the container makes no request. pi's own check
+at `pi.dev` stays off. Turn the question off with `PI_DOCKER_UPDATE_CHECK=0`.
 
 To update, run on the host:
 
@@ -657,7 +658,7 @@ off the ones that are not needed:
 | Install report to `pi.dev` | pi version, OS, Node.js version, CPU architecture; once per pi version | **off** | `PI_TELEMETRY` |
 | Attribution headers to OpenRouter, NVIDIA NIM and OpenCode | that the request comes from pi | **off** | `PI_TELEMETRY` |
 | Version check at `pi.dev` | pi version, OS, Node.js version, CPU architecture | **off** | `PI_SKIP_VERSION_CHECK` |
-| New-release notice by the wrapper, on the host, once a day | a plain request to `registry.npmjs.org`, nothing about you or pi | on | `PI_DOCKER_UPDATE_CHECK` |
+| New-release check by the wrapper, on the host, once a day | a plain request to `registry.npmjs.org`, nothing about you or pi | on | `PI_DOCKER_UPDATE_CHECK` |
 | Model catalog refresh | the request itself | on | `PI_OFFLINE` |
 | Analytics | experimental first-run setup only | off (opt-in) | `enableAnalytics` setting |
 
