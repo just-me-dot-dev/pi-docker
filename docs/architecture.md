@@ -51,7 +51,7 @@ They are plain bash 3.2 and share globals; `lib/settings.sh` sets them all.
 | `proxy.sh` | Session network, egress proxy and the proxy settings for pi |
 | `report.sh` | What the gate's log says after a session (unused hosts, pi-guard) |
 | `images.sh` | `--build` and the check that the images exist |
-| `update.sh` | The new-release notice (also shown in pi by `image/update-notice.ts`) and `--update` |
+| `update.sh` | The start-up question when a newer pi exists, and `--update` |
 | `cli.sh` | `--help` and the wrapper options |
 | `run.sh` | `main`: the order of one session, and the `docker run` of pi |
 

@@ -112,7 +112,7 @@ main() {
 	choose_user
 	check_images
 	step "options and images checked"
-	refresh_latest_cache
+	check_update
 
 	# Check the working directory and prepare pi's state folder
 	CWD="$(pwd -P)"
@@ -140,7 +140,6 @@ main() {
 	pass_git_identity
 	add_forge_env
 	add_session_options
-	add_update_notice
 	add_config_mounts
 	if is_windows_shell; then
 		export MSYS_NO_PATHCONV=1
@@ -156,6 +155,5 @@ main() {
 	review_git end
 	[ "$LOGIN" -eq 0 ] || state_tool trust-login
 	review_state end
-	notify_update
 	exit "$STATUS"
 }

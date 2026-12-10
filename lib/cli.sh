@@ -54,8 +54,9 @@ Environment:
                      (default: all three)
   PI_DOCKER_LOG_DIR  Where levels 2 and 3 write their decision logs
                      (default: ~/.local/state/pi-docker/logs)
-  PI_DOCKER_UPDATE_CHECK  1 = tell at start when a newer pi exists, checked
-                     once a day on the host (default), 0 = off
+  PI_DOCKER_UPDATE_CHECK  1 = ask at start when a newer pi exists, update
+                     or launch; checked once a day on the host (default),
+                     0 = off
   PI_DOCKER_QUIET    1 = no progress lines while pi starts (default: 0)
   PI_DOCKER_GUARD    1 = scan web content with pi-guard at level 3
                      (default), 0 = off and do not build its image

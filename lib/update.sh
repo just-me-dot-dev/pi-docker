@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 #
-# Updates of pi: tell when a newer release exists, and --update to install it.
-# Both run on the host. The container never contacts a version service.
+# Updates of pi: ask at start when a newer release exists, and --update to
+# install it. Both run on the host. The container never contacts a version service.
 
 PI_PACKAGE="@earendil-works/pi-coding-agent"
 LATEST_URL="https://registry.npmjs.org/@earendil-works%2fpi-coding-agent/latest"
@@ -32,55 +32,60 @@ version_is_newer() {
 	}'
 }
 
-refresh_latest_cache() {
-	# Ask the registry in the background and store the answer, so a session
-	# never waits for the network. Runs at most once a day.
-	local cache="$STATE_ROOT/latest-pi-version" found
+newer_release() {
+	# Print the newest pi release when it is newer than the image. Asks the
+	# registry at most once a day and keeps the answer; prints nothing when
+	# the check is off, the registry is unreachable or the image is current.
+	local cache="$STATE_ROOT/latest-pi-version" found latest pinned
 	[ "${PI_DOCKER_UPDATE_CHECK:-1}" = 1 ] || return 0
-	found="$(find "$cache" -mmin -1440 2>/dev/null || true)"
-	[ -z "$found" ] || return 0
-	(
-		latest="$(fetch_latest_version)"
-		[ -n "$latest" ] || exit 0
-		mkdir -p "$STATE_ROOT"
-		printf '%s\n' "$latest" >"$cache.$$" && mv "$cache.$$" "$cache"
-	) >/dev/null 2>&1 &
-}
 
-update_notice() {
-	# Print the one-line notice when the cached latest release is newer than
-	# the image, and nothing otherwise
-	local cache="$STATE_ROOT/latest-pi-version" latest pinned
-	[ "${PI_DOCKER_UPDATE_CHECK:-1}" = 1 ] && [ -f "$cache" ] || return 0
+	# Refresh the cached answer when it is older than a day
+	found="$(find "$cache" -mmin -1440 2>/dev/null || true)"
+	if [ -z "$found" ]; then
+		latest="$(fetch_latest_version)"
+		if [ -n "$latest" ]; then
+			mkdir -p "$STATE_ROOT"
+			printf '%s\n' "$latest" >"$cache"
+		fi
+	fi
+
+	# Compare with the version the image is built with
+	[ -f "$cache" ] || return 0
 	latest="$(head -n 1 "$cache")"
 	pinned="$(pinned_version)"
 	[ -n "$latest" ] && [ -n "$pinned" ] || return 0
 	version_is_newer "$latest" "$pinned" || return 0
-	printf 'pi %s is available, the image has %s. Update with: pi-docker --update\n' \
-		"$latest" "$pinned"
+	printf '%s\n' "$latest"
 }
 
-notify_update() {
-	# Repeat the notice on stderr after the session, where the terminal keeps
-	# it. Only on a terminal, so scripts and pipes stay clean.
-	local notice
-	[ -t 2 ] || return 0
-	notice="$(update_notice)"
-	[ -z "$notice" ] || printf '%s %s\n' "$(paint 2 33 "pi-docker:")" "$notice" >&2
-}
+check_update() {
+	# Stop a starting session when a newer pi exists and let the user choose:
+	# update now or launch with the image's version. A launch is remembered
+	# for that release, so it is asked once per release. Only on a terminal.
+	local latest skipped="$STATE_ROOT/skipped-pi-version" answer
+	[ -t 0 ] && [ -t 2 ] || return 0
+	latest="$(newer_release)"
+	[ -n "$latest" ] || return 0
+	[ "$(cat "$skipped" 2>/dev/null || true)" != "$latest" ] || return 0
 
-add_update_notice() {
-	# Show the notice inside pi: hand it to the image's notice extension. Skipped
-	# for the shell, and for pi subcommands, which do not take extensions.
-	local notice
-	[ "$SHELL_MODE" -eq 0 ] || return 0
-	case "${PI_ARGS[0]:-}" in
-	auth | install | remove | update | list | mcp) return 0 ;;
-	esac
-	notice="$(update_notice)"
-	[ -n "$notice" ] || return 0
-	EXTRA_ARGS+=(--env "PI_DOCKER_NOTICE=$notice")
-	PI_ARGS=(--extension "$NOTICE_EXTENSION" ${PI_ARGS[@]+"${PI_ARGS[@]}"})
+	# Ask until the answer is clear
+	printf '%s pi %s is available, the image has %s.\n' \
+		"$(paint 2 33 "pi-docker:")" "$latest" "$(pinned_version)" >&2
+	while :; do
+		printf '  [u] update now   [l] launch with the current version: ' >&2
+		read -r answer || answer=l
+		case "$answer" in
+		u | U) break ;;
+		l | L | "")
+			mkdir -p "$STATE_ROOT"
+			printf '%s\n' "$latest" >"$skipped"
+			return 0
+			;;
+		esac
+	done
+
+	# Update, then continue with the new image
+	update_pi
 }
 
 lock_packages() {
