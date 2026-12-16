@@ -11,10 +11,10 @@
 #   guard  level 3: gate plus pi-guard's classifier and its model
 
 # uv binaries, pinned by digest
-FROM ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af AS uv
+FROM ghcr.io/astral-sh/uv:0.13.16@sha256:492bbd8e3e2c99944a4c1d7b27710e89394d969552b744997797029223094c09 AS uv
 
 # Python on Debian trixie, pinned by digest
-FROM python:3.14-slim-trixie@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS gate
+FROM python:3.14-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS gate
 
 # Security updates of the base image. pip and its bundled wheels are not
 # needed and only add vulnerable copies of other packages.
