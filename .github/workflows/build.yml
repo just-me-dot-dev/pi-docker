@@ -45,6 +45,10 @@ jobs:
         with:
           persist-credentials: false
 
+      # The images must not depend on the modes of the checkout
+      - name: Restrict the checkout like a strict umask
+        run: chmod -R go-rwx .
+
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Build image

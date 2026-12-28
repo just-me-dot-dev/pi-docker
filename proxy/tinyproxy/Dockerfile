@@ -12,7 +12,7 @@ RUN apk upgrade --no-cache \
 	&& apk add --no-cache tinyproxy \
 	&& find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 
-COPY tinyproxy.conf /etc/tinyproxy/tinyproxy.conf
+COPY --chmod=0644 tinyproxy.conf /etc/tinyproxy/tinyproxy.conf
 
 # Numeric nobody, so runtimes can verify that the user is not root
 USER 65534:65534
