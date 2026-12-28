@@ -18,7 +18,7 @@ FROM python:3.14-slim-trixie@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d
 
 # Security updates of the base image. pip and its bundled wheels are not
 # needed and only add vulnerable copies of other packages.
-RUN apt-get update \
+RUN apt-get update -o APT::Update::Error-Mode=any \
 	&& apt-get upgrade -y --no-install-recommends \
 	&& rm -rf /var/lib/apt/lists/* \
 	&& python -m pip uninstall -y -q pip \
