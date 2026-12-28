@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.18.1
+
+- security: a build now fails when the package lists cannot be fetched.
+  `apt-get update` only warned, so the gate image could be built without the
+  distribution's security updates, and the agent image failed with misleading
+  "Unable to locate package" errors
+- add a troubleshooting entry for builds that cannot resolve names
+
 ## v0.18.0
 
 - a newer pi now stops the start and asks: update now or launch with the

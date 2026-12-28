@@ -15,7 +15,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # Security updates of the base image, and the tools the agent works with. pi
 # uses the system rg and fdfind instead of downloading its own copies.
 # hadolint ignore=DL3008
-RUN apt-get update \
+RUN apt-get update -o APT::Update::Error-Mode=any \
 	&& apt-get upgrade -y --no-install-recommends \
 	&& apt-get install -y --no-install-recommends \
 		bash \

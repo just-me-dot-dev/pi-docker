@@ -741,6 +741,21 @@ Build the image first with `pi-docker --build`. With a custom
 </details>
 
 <details>
+<summary><code>Temporary failure resolving 'deb.debian.org'</code> during <code>--build</code></summary>
+
+The build container cannot resolve names, seen with Podman on Fedora. Build
+with the host's network:
+
+```sh
+pi-docker --build --network=host
+```
+
+This gives the build steps access to your host's network. It applies to the
+build only: if a session cannot reach the model provider either, fix the
+engine's DNS setup.
+</details>
+
+<details>
 <summary><code>refusing to mount your home directory</code></summary>
 
 `pi-docker` mounts the current directory. Mounting your home directory would
