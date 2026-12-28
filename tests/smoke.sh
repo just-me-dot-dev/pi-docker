@@ -216,6 +216,7 @@ in_container "curl -s -m 10 -H 'x-api-key: $FOREIGN' --data x https://api.anthro
 # local fake website echoes what arrived.
 docker network create pi-docker-egress >/dev/null 2>&1 || true
 docker run -d --rm --name "$SINK" --network pi-docker-egress \
+	--user "$(id -u):$(id -g)" \
 	--mount "type=bind,src=$ROOT/tests/sink.py,dst=/sink.py,readonly" \
 	--entrypoint python pi-docker-gate:latest /sink.py >/dev/null
 SECRET="sk-proj-$(printf 'Zx9_%.0s' 1 2 3 4 5 6 7 8 9 10 11 12)"

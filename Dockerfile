@@ -59,7 +59,9 @@ RUN case "$TARGETARCH" in \
 # and its whole dependency tree are locked with hashes in npm/, and no
 # install scripts run.
 COPY npm/package.json npm/package-lock.json /opt/pi/
-RUN npm --prefix /opt/pi ci --omit=dev --ignore-scripts --no-audit --no-fund \
+# COPY keeps the modes of your checkout, which a strict umask makes unreadable
+RUN chmod 0644 /opt/pi/package.json /opt/pi/package-lock.json \
+	&& npm --prefix /opt/pi ci --omit=dev --ignore-scripts --no-audit --no-fund \
 	&& ln -s /opt/pi/node_modules/.bin/pi /usr/local/bin/pi \
 	&& npm cache clean --force \
 	&& rm -rf /root/.npm /tmp/*

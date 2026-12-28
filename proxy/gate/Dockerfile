@@ -38,6 +38,8 @@ RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
 	uv sync --frozen --no-dev --no-install-project
 COPY pi_gate ./pi_gate
 COPY entry.py ./
+# COPY keeps the modes of your checkout, which a strict umask makes unreadable
+RUN chmod -R a+rX pyproject.toml uv.lock pi_gate entry.py
 RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
 	--mount=type=cache,target=/root/.cache/uv \
 	uv sync --frozen --no-dev \

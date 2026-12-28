@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.18.3
+
+- fix the images built from a checkout with a strict umask such as 027 or
+  077: the copied files were not readable in the container, and `pi-docker`
+  stopped with "PermissionError: /opt/pi-gate/pi_gate/__init__.py". CI now
+  builds from a restricted checkout
+
+## v0.18.2
+
+- update pi to 1.12.0
+- update the base images (Node.js and Python digests) and uv to 0.14.0
+
 ## v0.18.1
 
 - security: a build now fails when the package lists cannot be fetched.
